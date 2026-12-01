@@ -1,7 +1,7 @@
 /* Service Worker – يعمل التطبيق بدون إنترنت بعد أول فتح (نسخة الويب / PWA) */
 const CACHE = 'clm-v1.1.0';
 const ASSETS = ['./', 'index.html', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png',
-  'icons/apple-touch-icon.png', 'libs/xlsx.full.min.js', 'libs/html2pdf.bundle.min.js'];
+  'icons/apple-touch-icon.png', 'libs/xlsx.full.min.js', 'libs/html2pdf.bundle.min.js', 'libs/pdf.min.js', 'libs/pdf.worker.min.js'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => Promise.allSettled(ASSETS.map(a => c.add(a)))).then(() => self.skipWaiting()));
 });

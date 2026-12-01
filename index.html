@@ -250,6 +250,7 @@ table.tbl{width:100%;border-collapse:collapse}
 .pdf-render .pr-head h2{margin:0;color:#0f6b4f;font-size:18px}
 .pdf-render .pr-sig{display:flex;justify-content:space-between;margin-top:40px}
 .pdf-render .pr-sig div{width:30%;border-top:1px solid #000;padding-top:4px;text-align:center}
+.pdf-render .chart-box svg{min-width:0;width:100%;height:auto}
 .pdf-render .pr-imgs img{max-width:48%;max-height:330px;margin:4px;border:1px solid #ccc}
 @media print{
   body{background:#fff}
@@ -263,6 +264,8 @@ table.tbl{width:100%;border-collapse:collapse}
   .pr-sig{display:flex;justify-content:space-between;margin-top:40px}
   .pr-sig div{width:30%;border-top:1px solid #000;padding-top:4px;text-align:center}
   .pr-imgs img{max-width:48%;max-height:330px;margin:4px;border:1px solid #ccc}
+  #print-area .chart-box svg{min-width:0;width:100%;height:auto;max-height:340px}
+  #print-area .lj-sec table{page-break-inside:auto}
   @page{size:A4;margin:12mm}
 }
 
@@ -370,7 +373,10 @@ const CRES  = {pass:['ناجحة','Pass','g'], fail:['فاشلة','Fail','r']};
 const QST   = {accept:['مقبول','Accepted','g'], warning:['تحذير','Warning','y'], reject:['مرفوض','Rejected','r']};
 const VST   = {pending:['بانتظار الاعتماد','Pending Review','b'], approved:['معتمد','Approved','g'], rejected:['مرفوض','Rejected','r']};
 const OST   = {requested:['مطلوب','Requested','b'], ordered:['تم الطلب','Ordered','y'], received:['تم الاستلام','Received','g'], cancelled:['ملغى','Cancelled','gray']};
-const VTYPE = {precision:['الدقة Precision','Precision','b'], accuracy:['الصحة Accuracy','Accuracy','b'], linearity:['الخطية Linearity','Linearity','b'], comparison:['مقارنة طرق','Method Comparison','b'], postmaint:['بعد الصيانة','Post-Maintenance','b'], other:['أخرى','Other','b']};
+const VTYPE = {precision:['الدقة Precision','Precision','b'], linearity:['الخطية Linearity','Linearity','b'], carryover:['الانتقال Carryover','Carryover','b'], comparison:['المقارنة Comparison','Comparison','b'], postmaint:['بعد الصيانة','Post-Maintenance','b'], other:['أخرى','Other','b']};
+/* أنواع قديمة (للعرض فقط في السجلات السابقة – لا تظهر عند إنشاء تحقق جديد) */
+const VTYPE_OLD = {accuracy:['الصحة Accuracy','Accuracy','b']};
+const vtypeLabel = k => VTYPE[k] ? lab(VTYPE,k) : VTYPE_OLD[k] ? lab(VTYPE_OLD,k) : (k||'—');
 const ROLES = {admin:['مدير النظام','Administrator','g'], inventory:['مدير المخزون','Inventory Manager','b'], viewer:['مستخدم عرض','Viewer','gray']};
 /* شركات مصنعة إضافية يضيفها المدير (تُحفظ في الإعدادات) */
 const BASE_MFR = Object.keys(MFR);
@@ -484,12 +490,13 @@ const CapP = name => (window.Capacitor && window.Capacitor.Plugins && window.Cap
 const LIBS = {
   xlsx:    {test:()=>window.XLSX,     src:['libs/xlsx.full.min.js','https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js']},
   html2pdf:{test:()=>window.html2pdf, src:['libs/html2pdf.bundle.min.js','https://cdn.jsdelivr.net/npm/html2pdf.js@0.10.1/dist/html2pdf.bundle.min.js']},
+  pdfjs:{test:()=>window.pdfjsLib, src:['libs/pdf.min.js','https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js']},
   tesseract:{test:()=>window.Tesseract, src:['https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js']},
 };
 async function loadLib(name){
   const L_ = LIBS[name]; if (L_.test()) return;
   let last;
-  for (const src of L_.src) { try { await loadScript(src, src.startsWith('http')?20000:5000); if (L_.test()) return; } catch(e){ last=e; } }
+  for (const src of L_.src) { try { await loadScript(src, src.startsWith('http')?20000:5000); if (L_.test()) { L_.loaded = src; return; } } catch(e){ last=e; } }
   throw last || new Error('lib '+name);
 }
 const blobToBase64 = blob => new Promise((res,rej)=>{ const r=new FileReader(); r.onload=()=>res(String(r.result).split(',')[1]); r.onerror=rej; r.readAsDataURL(blob); });
@@ -523,7 +530,11 @@ async function downloadBlob(blob, name){
 /* الطباعة / PDF: في المتصفح نافذة الطباعة، وفي الهاتف يُنشأ ملف PDF ويُشارك */
 async function outputPrint(fileBase, landscape=false){
   // المتصفح: نافذة الطباعة. تطبيق الهاتف أو WebView (لا يدعم الطباعة): إنشاء PDF ومشاركته
-  if (!NATIVE && !IN_WEBVIEW) { setTimeout(()=>window.print(), 150); return; }
+  if (!NATIVE && !IN_WEBVIEW) {
+    let st = null;
+    if (landscape) { st = document.createElement('style'); st.textContent = '@media print{@page{size:A4 landscape;margin:10mm}}'; document.head.appendChild(st);
+      window.addEventListener('afterprint', () => st && st.remove(), {once:true}); }
+    setTimeout(()=>{ window.print(); if (st) setTimeout(()=>st.remove(), 60000); }, 150); return; }
   toast(L('جارٍ إنشاء ملف PDF...','Creating PDF...'));
   try { await loadLib('html2pdf'); }
   catch(e){ return toast(L('تعذر تحميل مولد PDF','PDF engine unavailable'),'err'); }
@@ -916,11 +927,12 @@ async function storeFile(file){
   if (file.type.startsWith('image/')) data = await compressImage(file);
   else { if (file.size > 25e6) throw new Error(L('حجم الملف أكبر من 25MB','File larger than 25MB')); data = await readAsDataURL(file); }
   await IDB.put('files', id, data);
-  return {id, name:file.name, type:file.type.startsWith('image/')?'image/jpeg':file.type, size:file.size};
+  const type = file.type.startsWith('image/') ? 'image/jpeg' : (file.type || (/\.pdf$/i.test(file.name) ? 'application/pdf' : 'application/octet-stream'));
+  return {id, name:file.name, type, size:file.size};
 }
 function thumb(a, removable=false){
   const isImg = (a.type||'').startsWith('image');
-  return `<div class="th" data-act="open-file" data-id="${a.id}" title="${h(a.name)}">${isImg?`<img data-file="${a.id}" alt="">`:`<span>${ic((a.type||'').startsWith('video')?'camera':'report')}<br>${h((a.name||'').slice(0,14))}</span>`}${removable?`<button type="button" class="rm" data-act="rm-file" data-id="${a.id}">×</button>`:''}</div>`;
+  return `<div class="th" data-act="open-file" data-id="${a.id}" title="${h(a.name)}">${isImg?`<img data-file="${a.id}" alt="">`:`<span>${ic((a.type||'').startsWith('video')?'camera':'report')}${/pdf/i.test(a.type||'')?'<br><b style="color:var(--red)">PDF</b>':''}<br>${h((a.name||'').slice(0,14))}</span>`}${removable?`<button type="button" class="rm" data-act="rm-file" data-id="${a.id}">×</button>`:''}</div>`;
 }
 async function hydrateFiles(root){
   for (const img of $$('img[data-file]', root)) { if (img.src) continue; const d = await IDB.get('files', img.dataset.file); if (d) img.src = d; }
@@ -928,6 +940,7 @@ async function hydrateFiles(root){
 async function openFile(id){
   const d = await IDB.get('files', id); if (!d) return toast(L('الملف غير موجود','File not found'),'err');
   if (NATIVE) { const blob = await (await fetch(d)).blob(); const ext = (blob.type.split('/')[1]||'bin').replace('jpeg','jpg'); return downloadBlob(blob, id+'.'+ext); }
+  if (d.startsWith('data:application/pdf') && !IN_WEBVIEW) { const blob = await (await fetch(d)).blob(); const u = URL.createObjectURL(blob); const w2 = window.open(u, '_blank'); if (!w2) downloadBlob(blob, id+'.pdf'); return; }
   const w = window.open(); if (w) { const isImg=d.startsWith('data:image'); const isVid=d.startsWith('data:video');
     w.document.write(isImg?`<img src="${d}" style="max-width:100%">`: isVid?`<video src="${d}" controls style="max-width:100%"></video>`:`<iframe src="${d}" style="width:100%;height:100vh;border:0"></iframe>`); }
   else { const blob = await (await fetch(d)).blob(); downloadBlob(blob, id); }
@@ -1116,21 +1129,21 @@ function hbars(items){
 }
 /* مخطط Levey-Jennings */
 function ljChart(m, runs, res){
-  const W=760, H=320, pl=62, pr=18, pt=16, pb=48; const n=runs.length;
+  const W=760, H=320, pl=62, pr=58, pt=16, pb=48; const n=runs.length;
   const mean=+m.mean, sd=+m.sd;
   const x = i => n<=1 ? (pl+(W-pl-pr)/2) : pl + i*(W-pl-pr)/(n-1);
   const y = z => pt + (H-pt-pb) * (1 - (Math.max(-4.2, Math.min(4.2, z)) + 4.2) / 8.4);
   const lines = [-3,-2,-1,0,1,2,3].map(k => { const col = k===0?'#13805e':Math.abs(k)===1?'#9fb2aa':Math.abs(k)===2?'#d39a12':'#cf3d3d';
     return `<line x1="${pl}" x2="${W-pr}" y1="${y(k)}" y2="${y(k)}" stroke="${col}" stroke-width="${k===0?2:1.2}" ${k!==0?'stroke-dasharray="6 4"':''}/>
     <text x="${pl-6}" y="${y(k)+4}" text-anchor="end" font-size="10.5" fill="${col}">${k===0?'x̄':(k>0?'+':'')+k+'SD'}</text>
-    <text x="${W-pr}" y="${y(k)-3}" text-anchor="end" font-size="9.5" fill="#8a9a93">${fmtN(mean+k*sd,3)}</text>`; }).join('');
+    <text x="${W-pr+6}" y="${y(k)+4}" text-anchor="start" font-size="10" fill="#6b7c75">${fmtN(mean+k*sd,3)}</text>`; }).join('');
   const zs = runs.map(r => res[r.id].z);
   const path = runs.map((r,i)=>`${i?'L':'M'}${x(i).toFixed(1)},${y(zs[i]).toFixed(1)}`).join(' ');
   const pts = runs.map((r,i) => { const st=res[r.id].status; const col = st==='reject'?'#cf3d3d':st==='warning'?'#d39a12':'#13805e';
     return `<circle cx="${x(i)}" cy="${y(zs[i])}" r="${st==='accept'?4.5:6}" fill="${col}" stroke="#fff" stroke-width="1.5"><title>${fmtDT(r.datetime)}\n${L('القيمة','Value')}: ${r.value}\nz = ${zs[i].toFixed(2)}${res[r.id].rules.length?'\n'+res[r.id].rules.join(', '):''}</title></circle>`; }).join('');
   const step = Math.max(1, Math.ceil(n/10));
   const xl = runs.map((r,i)=> i%step===0||i===n-1 ? `<text x="${x(i)}" y="${H-pb+16}" text-anchor="middle" font-size="10" fill="#68796f">${String(r.datetime).slice(5,10)}</text>` : '').join('');
-  return `<div class="chart-box ltr"><svg viewBox="0 0 ${W} ${H}">
+  return `<div class="chart-box ltr"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" font-family="Tajawal, Arial, sans-serif"><rect width="${W}" height="${H}" fill="#ffffff"/>
     <rect x="${pl}" y="${y(3)}" width="${W-pl-pr}" height="${y(-3)-y(3)}" fill="#f7fbf9"/>
     <rect x="${pl}" y="${y(2)}" width="${W-pl-pr}" height="${y(-2)-y(2)}" fill="#eef8f3"/>
     ${lines}${n?`<path d="${path}" fill="none" stroke="#3f6f60" stroke-width="1.6"/>`:''}${pts}${xl}
@@ -1506,13 +1519,21 @@ VIEWS.qc = () => {
   } else {
     if (!mid) body = `<div class="card empty">${L('لا توجد مواد ضبط جودة. أضف مادة أولاً.','No QC materials yet.')}</div>`;
     else {
-      const {m, runs, res} = qcEval(mid); const last30 = runs.slice(-30); const st = qcStats(runs.map(r=>+r.value)); const lr = runs[runs.length-1];
+      const {m, runs, res} = qcEval(mid); const per = UI.ljPeriod || 'last30'; const last30 = ljSelect(runs, per); const st = qcStats(last30.map(r=>+r.value)); const lr = runs[runs.length-1];
+      const sibs = DB.qcMaterials.filter(x=>x.analyzerId===m.analyzerId && x.test===m.test);
       body = `<div class="card" style="margin-bottom:12px"><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:8px"><h3 style="margin:0;flex:1">${ic('activity')} ${h(m.test)} – Level ${h(m.level)} <span class="small mut">${h(anName(m.analyzerId))} • ${h(m.material)}</span></h3>${lr?badge(QST,res[lr.id].status):''}</div>
+        <div class="toolbar" style="margin-bottom:10px">
+          <select data-act-change="lj-period" style="flex:0 1 220px">${ljPeriodOpts(runs).map(o=>`<option value="${o[0]}" ${per===o[0]?'selected':''}>${h(o[1])}</option>`).join('')}</select>
+          <button class="btn sm" data-act="lj-print" data-id="${mid}">${ic('printer')} ${L('طباعة / PDF','Print / PDF')}</button>
+          ${sibs.length>1?`<button class="btn sm" data-act="lj-print-all" data-id="${mid}">${ic('printer')} ${L(`طباعة كل المستويات (${sibs.length})`,`Print all levels (${sibs.length})`)}</button>`:''}
+          <button class="btn sm" data-act="lj-png" data-id="${mid}">${ic('download')} ${L('صورة PNG','PNG image')}</button>
+          <button class="btn sm" data-act="lj-xlsx" data-id="${mid}">${ic('download')} Excel</button>
+        </div>
         <div class="grid g4" style="margin-bottom:10px;font-size:13px">
           <div class="card" style="padding:8px"><div class="mut small">Target Mean / SD</div><b class="ltr">${fmtN(m.mean,3)} / ${fmtN(m.sd,3)} ${h(m.unit||'')}</b></div>
           <div class="card" style="padding:8px"><div class="mut small">${L('CV% المستهدف','Target CV%')}</div><b>${fmtN(m.sd/m.mean*100,2)}%</b></div>
-          <div class="card" style="padding:8px"><div class="mut small">${L('الفعلي (n / Mean / SD)','Observed (n/Mean/SD)')}</div><b class="ltr">${st.n} / ${fmtN(st.mean,3)} / ${fmtN(st.sd,3)}</b></div>
-          <div class="card" style="padding:8px"><div class="mut small">${L('CV% الفعلي','Observed CV%')}</div><b>${fmtN(st.cv,2)}%</b></div></div>
+          <div class="card" style="padding:8px"><div class="mut small">${L('الفعلي للفترة (n / Mean / SD)','Observed – period (n/Mean/SD)')}</div><b class="ltr">${st.n} / ${fmtN(st.mean,3)} / ${fmtN(st.sd,3)}</b></div>
+          <div class="card" style="padding:8px"><div class="mut small">${L('CV% الفعلي للفترة','Observed CV% – period')}</div><b>${fmtN(st.cv,2)}%</b></div></div>
         ${ljChart(m, last30, res)}
         <div class="small mut" style="margin-top:6px">${L('قواعد Westgard المفعلة','Active Westgard rules')}: ${Object.keys(S().wg).filter(k=>S().wg[k]).map(k=>`<span class="pill ltr">${k.replace('_','-')}</span>`).join(' ')}</div></div>
         <h3>${L('نتائج التشغيل اليومية','Daily runs')}</h3>` + table([
@@ -1551,8 +1572,8 @@ VIEWS.calibration = () => {
 /* ---------------- Validation (Camera + OCR) ---------------- */
 function valTable(rows){
   return table([
-    {l:L('العنوان','Title'), cls:'main', f:v=>`${h(v.title)}<div class="small mut">${lab(VTYPE,v.vtype)}</div>`}, {l:L('الجهاز','Analyzer'), f:v=>h(anName(v.analyzerId))},
-    {l:L('التاريخ','Date'), f:v=>fmtD(v.date)}, {l:L('الصور','Images'), f:v=>(v.images||[]).length}, {l:L('أعدّه','Prepared by'), f:v=>h(v.preparedBy||'')},
+    {l:L('العنوان','Title'), cls:'main', f:v=>`${h(v.title)}<div class="small mut">${vtypeLabel(v.vtype)}</div>`}, {l:L('الجهاز','Analyzer'), f:v=>h(anName(v.analyzerId))},
+    {l:L('التاريخ','Date'), f:v=>fmtD(v.date)}, {l:L('المرفقات','Attachments'), f:v=>{ const a=v.images||[]; const pdf=a.filter(x=>/pdf/i.test(x.type||'')).length; return `${a.length-pdf} ${ic('camera')} ${pdf?`• ${pdf} PDF`:''}`; }}, {l:L('أعدّه','Prepared by'), f:v=>h(v.preparedBy||'')},
     {l:L('الحالة','Status'), f:v=>badge(VST,v.status)}, {l:L('اعتمده','Approved by'), f:v=>v.approvedBy?`${h(v.approvedBy)}<div class="small mut">${fmtDT((v.approvedAt||'').slice(0,16))}</div>`:'—'},
     {l:'', cls:'acts-td', f:v=>`<div class="acts"><button class="ibtn" data-act="val-open" data-id="${v.id}" title="${L('عرض','View')}">${ic('eye')}</button><button class="ibtn" data-act="val-pdf" data-id="${v.id}" title="PDF">${ic('printer')}</button>${can('validations','d')?`<button class="ibtn dan" data-act="del" data-ent="validations" data-id="${v.id}">${ic('trash')}</button>`:''}</div>`}],
     [...rows].sort((a,b)=>String(b.date).localeCompare(String(a.date))));
@@ -1577,9 +1598,10 @@ function valWizard(anId){
       <div><label class="fl">${L('التاريخ','Date')}</label><input type="date" data-v="date" value="${h(v.date)}"></div>
       <div><label class="fl">Lot</label><input type="text" data-v="lot" value="${h(v.lot)}" class="ltr"></div>
       <div class="full"><label class="fl">${L('ملاحظات','Notes')}</label><textarea data-v="notes" rows="2">${h(v.notes)}</textarea></div></div></div>
-    <div class="card"><h3>2. ${L('تصوير شاشة الجهاز / التقرير','Capture screen / report')}</h3>
-      <div class="acts" style="margin-bottom:10px"><label class="btn pri">${ic('camera')} ${L('التقاط صورة','Take photo')}<input type="file" accept="image/*" capture="environment" hidden id="valCam"></label><label class="btn">${ic('upload')} ${L('اختيار من المعرض','From gallery')}<input type="file" accept="image/*" multiple hidden id="valGal"></label></div>
-      <div class="att" id="valImgs">${v.images.map(a=>thumb(a,true)).join('')||`<span class="small mut">${L('لم تتم إضافة صور','No images yet')}</span>`}</div>
+    <div class="card"><h3>2. ${L('تصوير الشاشة أو رفع التقرير','Capture screen or upload report')}</h3>
+      <div class="acts" style="margin-bottom:10px"><label class="btn pri">${ic('camera')} ${L('التقاط صورة','Take photo')}<input type="file" accept="image/*" capture="environment" hidden id="valCam"></label><label class="btn">${ic('upload')} ${L('اختيار من المعرض','From gallery')}<input type="file" accept="image/*" multiple hidden id="valGal"></label><label class="btn">${ic('report')} ${L('رفع ملف PDF','Upload PDF')}<input type="file" accept="application/pdf,.pdf" multiple hidden id="valPdf"></label></div>
+      <div class="small mut" style="margin-bottom:8px">${L('ملفات PDF تُختار من مدير الملفات في الجوال (التنزيلات، الملفات، Google Drive...).','PDFs are picked from the phone file manager.')}</div>
+      <div class="att" id="valImgs">${v.images.map(a=>thumb(a,true)).join('')||`<span class="small mut">${L('لم تتم إضافة صور أو ملفات','No images or files yet')}</span>`}</div>
       <div class="acts" style="margin-top:10px"><button class="btn" data-act="val-ocr" ${v.images.length?'':'disabled'}>${ic('scan')} ${L('قراءة البيانات (OCR)','Extract data (OCR)')}</button><span class="small mut" id="ocrStatus"></span></div>
     </div>
   </div>
@@ -1599,6 +1621,8 @@ VIEWS.validation.after = () => {
   $$('[data-vrow]').forEach(el => el.addEventListener('input', () => { v.rows[+el.dataset.vrow][el.dataset.k] = el.value; }));
   const add = async inp => { for (const f of inp.files) { try { v.images.push(await storeFile(f)); } catch(e){ toast(e.message,'err'); } } render(); };
   $('#valCam').onchange = e => add(e.target); $('#valGal').onchange = e => add(e.target);
+  $('#valPdf').onchange = e => { const bad = [...e.target.files].filter(f => !(/pdf/i.test(f.type) || /\.pdf$/i.test(f.name)));
+    if (bad.length) { toast(L('يُقبل ملف PDF فقط في هذا الزر','PDF files only'),'err'); e.target.value=''; return; } add(e.target); };
 };
 /* استخراج القيم من نص OCR (قواعد ذكية قابلة للتطوير/الربط بنموذج ذكاء اصطناعي لاحقاً) */
 function parseOCR(text){
@@ -1616,19 +1640,47 @@ function parseOCR(text){
 }
 async function runOCR(){
   const v = UI.val; const st = $('#ocrStatus');
-  st.textContent = L('جارٍ تحميل محرك OCR...','Loading OCR engine...');
-  try { await loadLib('tesseract'); }
-  catch(e){ st.textContent=''; return toast(L('تعذر تحميل محرك OCR (يتطلب اتصال إنترنت). يمكنك إدخال القيم يدوياً.','OCR engine unavailable (needs internet). Enter values manually.'),'err'); }
-  let all = '';
+  const isPdf = a => /pdf/i.test(a.type||'') || /\.pdf$/i.test(a.name||'');
+  let all = '', fail = 0;
   for (let i=0;i<v.images.length;i++) {
-    st.textContent = L(`قراءة الصورة ${i+1} من ${v.images.length}...`,`Reading image ${i+1}/${v.images.length}...`);
-    const d = await IDB.get('files', v.images[i].id);
-    try { const r = await Tesseract.recognize(d, 'eng'); all += r.data.text + '\n'; } catch(e){ console.warn(e); }
+    const a = v.images[i];
+    st.textContent = L(`قراءة الملف ${i+1} من ${v.images.length}...`,`Reading file ${i+1}/${v.images.length}...`);
+    const d = await IDB.get('files', a.id); if (!d) continue;
+    try {
+      if (isPdf(a)) all += await pdfToText(d, msg => st.textContent = msg) + '\n';
+      else { await loadLib('tesseract'); const r = await Tesseract.recognize(d, 'eng'); all += r.data.text + '\n'; }
+    } catch(e){ console.warn(e); fail++; }
   }
+  if (fail && !all.trim()) { st.textContent=''; return toast(L('تعذر قراءة الملفات (قد يتطلب اتصال إنترنت لتحميل محرك القراءة). يمكنك إدخال القيم يدوياً.','Could not read files (engine needs internet). Enter values manually.'),'err'); }
   const p = parseOCR(all);
   v.ocrText = all.trim(); v.rows = [...v.rows, ...p.rows]; v.dates = p.dates; if (p.lot && !v.lot) v.lot = p.lot; if (p.serial) v.serial = p.serial;
   toast(L(`تم استخراج ${p.rows.length} قيمة – يرجى المراجعة`,`Extracted ${p.rows.length} values – please review`),'ok');
   render();
+}
+/* استخراج النص من PDF: من طبقة النص أولاً (تقارير الأجهزة)، وإن كان PDF ممسوحاً ضوئياً يُحوَّل لصور ثم OCR */
+async function pdfToText(dataUrl, progress){
+  await loadLib('pdfjs');
+  const lb = LIBS.pdfjs.loaded || ''; pdfjsLib.GlobalWorkerOptions.workerSrc = lb.replace(/pdf\.min\.js$/, 'pdf.worker.min.js');
+  const bin = atob(dataUrl.split(',')[1]); const bytes = new Uint8Array(bin.length); for (let i=0;i<bin.length;i++) bytes[i] = bin.charCodeAt(i);
+  const doc = await pdfjsLib.getDocument({data:bytes}).promise;
+  const pages = Math.min(doc.numPages, 20); let text = '';
+  for (let p=1; p<=pages; p++) {
+    progress && progress(L(`قراءة صفحة PDF ${p} من ${pages}...`,`Reading PDF page ${p}/${pages}...`));
+    const tc = await (await doc.getPage(p)).getTextContent();
+    const lines = {}; tc.items.forEach(it => { const y = Math.round(it.transform[5]/3)*3; (lines[y] ||= []).push(it); });
+    text += Object.keys(lines).map(Number).sort((a,b)=>b-a).map(y => lines[y].sort((a,b)=>a.transform[4]-b.transform[4]).map(it=>it.str).join(' ').replace(/\s+/g,' ').trim()).filter(Boolean).join('\n') + '\n';
+  }
+  if (text.replace(/\s/g,'').length >= 20) return text;
+  // PDF ممسوح ضوئياً: تحويل أول 5 صفحات إلى صور ثم OCR
+  await loadLib('tesseract'); text = '';
+  for (let p=1; p<=Math.min(doc.numPages,5); p++) {
+    progress && progress(L(`قراءة صفحة ممسوحة ${p}...`,`OCR scanned page ${p}...`));
+    const page = await doc.getPage(p); const vp = page.getViewport({scale:2});
+    const c = document.createElement('canvas'); c.width = vp.width; c.height = vp.height;
+    await page.render({canvasContext:c.getContext('2d'), viewport:vp}).promise;
+    const r = await Tesseract.recognize(c, 'eng'); text += r.data.text + '\n';
+  }
+  return text;
 }
 function saveValidation(){
   const v = UI.val;
@@ -1639,9 +1691,9 @@ function saveValidation(){
 }
 function openValidation(id){
   const v = DB.validations.find(x=>x.id===id); if(!v) return;
-  const body = `<div class="kv"><div><span>${L('الجهاز','Analyzer')}</span><span>${h(anName(v.analyzerId))}</span></div><div><span>${L('النوع','Type')}</span><span>${lab(VTYPE,v.vtype)}</span></div><div><span>${L('التاريخ','Date')}</span><span>${fmtD(v.date)}</span></div><div><span>Lot</span><span>${h(v.lot||'—')}</span></div><div><span>${L('أعدّه','Prepared by')}</span><span>${h(v.preparedBy||'')}</span></div><div><span>${L('الحالة','Status')}</span><span>${badge(VST,v.status)}</span></div>${v.approvedBy?`<div><span>${L('اعتمده','Approved by')}</span><span>${h(v.approvedBy)} • ${fmtDT((v.approvedAt||'').slice(0,16))}</span></div>`:''}${v.reviewNote?`<div style="grid-column:1/-1"><span>${L('ملاحظة المراجع','Reviewer note')}</span><span>${h(v.reviewNote)}</span></div>`:''}</div>
+  const body = `<div class="kv"><div><span>${L('الجهاز','Analyzer')}</span><span>${h(anName(v.analyzerId))}</span></div><div><span>${L('النوع','Type')}</span><span>${vtypeLabel(v.vtype)}</span></div><div><span>${L('التاريخ','Date')}</span><span>${fmtD(v.date)}</span></div><div><span>Lot</span><span>${h(v.lot||'—')}</span></div><div><span>${L('أعدّه','Prepared by')}</span><span>${h(v.preparedBy||'')}</span></div><div><span>${L('الحالة','Status')}</span><span>${badge(VST,v.status)}</span></div>${v.approvedBy?`<div><span>${L('اعتمده','Approved by')}</span><span>${h(v.approvedBy)} • ${fmtDT((v.approvedAt||'').slice(0,16))}</span></div>`:''}${v.reviewNote?`<div style="grid-column:1/-1"><span>${L('ملاحظة المراجع','Reviewer note')}</span><span>${h(v.reviewNote)}</span></div>`:''}</div>
     <h3 style="margin-top:14px">${L('القيم المؤكدة','Confirmed values')}</h3>${miniTable([{l:L('المعامل','Parameter'), cls:'main', f:r=>h(r.param)},{l:L('القيمة','Value'), f:r=>`<span class="ltr">${h(r.value)}</span>`},{l:L('الوحدة','Unit'), f:r=>h(r.unit)}], v.rows||[])}
-    <h3 style="margin-top:14px">${L('الصور','Images')}</h3><div class="att">${(v.images||[]).map(a=>thumb(a)).join('')||'—'}</div>
+    <h3 style="margin-top:14px">${L('الصور والملفات المرفقة','Images & attached files')}</h3><div class="att">${(v.images||[]).map(a=>thumb(a)).join('')||'—'}</div>
     ${v.notes?`<p class="small"><b>${L('ملاحظات','Notes')}:</b> ${h(v.notes)}</p>`:''}`;
   const foot = (can('validations','u') && v.status==='pending' ? `<button class="btn dan" data-act="val-decide" data-id="${id}" data-v="rejected">${ic('x')} ${L('رفض','Reject')}</button><button class="btn pri" data-act="val-decide" data-id="${id}" data-v="approved">${ic('check')} ${L('اعتماد','Approve')}</button>` : '') + `<button class="btn" data-act="val-pdf" data-id="${id}">${ic('printer')} PDF</button><button class="btn" data-act="close-modal">${L('إغلاق','Close')}</button>`;
   openModal(`${L('تقرير تحقق','Validation')}: ${h(v.title)}`, body, foot, true);
@@ -1732,7 +1784,7 @@ VIEWS.help = () => pageHead('book', L('دليل الاستخدام','User Guide'
   <h3>${ic('flask')} المخزون</h3><ul><li><b>إضافة محلول</b>: زر "إضافة محلول" أو زر (+) العائم. اختر الشركة أولاً ثم الجهاز.</li><li><b>تحديث الكمية</b>: زر (−) بجانب المحلول: استهلاك / استلام / تعديل الرصيد. كل عملية تُسجل في سجل التدقيق.</li><li>حالة المخزون تُحسب تلقائياً: <b>Low Stock</b> أقل من الحد الأدنى، <b>Critical</b> أقل من النسبة الحرجة (الافتراضي 50% من الحد الأدنى)، <b>Out of Stock</b> عند الصفر.</li><li>حالة الصلاحية تعتمد على الأقرب بين تاريخ الصلاحية وتاريخ الانتهاء بعد الفتح، ومدة التنبيه قابلة للتعديل من الإعدادات.</li><li><b>استيراد Excel</b>: نزّل القالب، عبّئه، ثم استورده. <b>طلبات المخزون</b> في التبويب الثاني.</li></ul>
   <h3>${ic('analyzer')} الأجهزة والصيانة والأعطال</h3><ul><li>صفحة كل جهاز تجمع: البيانات، سجل الأعطال، الصيانة، المعايرة، QC، التحقق، والمحاليل.</li><li><b>الصيانة</b>: زر "تنفيذ" يسجل الإجراءات وقطع الغيار والصور والتوقيع، ويحدد الموعد القادم تلقائياً حسب الدورية.</li><li><b>الأعطال</b>: سجّل وقت بداية التوقف ووقت إعادة التشغيل ليُحسب Downtime تلقائياً. التقرير الشهري يعرض عدد الأعطال ومدة التوقف وأكثر الأعطال تكراراً.</li></ul>
   <h3>${ic('activity')} ضبط الجودة</h3><ul><li>أضف مادة QC لكل اختبار ومستوى مع Target Mean و SD، ثم أدخل النتائج اليومية.</li><li>يتم تقييم كل نتيجة تلقائياً بقواعد Westgard (1-2s تحذير، 1-3s، 2-2s، R-4s، 4-1s، 10x رفض، Trend تحذير) وتظهر على مخطط Levey-Jennings.</li><li>عند الرفض يظهر "إجراء تصحيحي مطلوب" – عدّل النتيجة وأضف الإجراء.</li><li>ملاحظة: قاعدة R-4s هنا تُطبق على نتيجتين متتاليتين لنفس المستوى.</li></ul>
-  <h3>${ic('camera')} التحقق بالكاميرا (Validation)</h3><ol><li>اختر الجهاز والنوع، ثم صوّر شاشة الجهاز أو التقرير.</li><li>اضغط "قراءة البيانات (OCR)" (يتطلب إنترنت لتحميل المحرك أول مرة) لاستخراج القيم والتواريخ و Lot.</li><li>راجع القيم وصححها مقابل الصورة، ثم أكّد المراجعة واحفظ.</li><li>يعتمد مدير النظام التقرير أو يرفضه، ويمكن طباعته PDF.</li></ol>
+  <h3>${ic('camera')} التحقق بالكاميرا (Validation)</h3><ol><li>اختر الجهاز ونوع التحقق (Precision، Linearity، Carryover، Comparison...)، ثم صوّر شاشة الجهاز أو التقرير، أو ارفع تقرير <b>PDF</b> من مدير الملفات في الجوال.</li><li>اضغط "قراءة البيانات (OCR)" (يتطلب إنترنت لتحميل المحرك أول مرة) لاستخراج القيم والتواريخ و Lot.</li><li>راجع القيم وصححها مقابل الصورة، ثم أكّد المراجعة واحفظ.</li><li>يعتمد مدير النظام التقرير أو يرفضه، ويمكن طباعته PDF.</li></ol>
   <h3>${ic('analyzer')} إضافة جهاز أو شركة جديدة</h3><ul><li><b>الأجهزة → إضافة جهاز جديد</b>: اختر الشركة والموديل ونوع الجهاز وبيانات LIS. عند اختيار "إنشاء جدول صيانة افتراضي" تُنشأ تلقائياً مهام يومية وأسبوعية وشهرية و PPM.</li><li>لجهاز من شركة غير موجودة: <b>إضافة شركة مصنعة</b> (مدير النظام) ثم أضف الجهاز. تظهر الشركة الجديدة في القائمة الجانبية.</li></ul>
   <h3>${ic('wrench')} صيانة PPM</h3><p>اختر الدورية <b>PPM – صيانة وقائية مخططة</b> وحدد مدتها بالأيام حسب عقد الصيانة (الافتراضي 182 يوماً = 6 أشهر) ورقم العقد والجهة المنفذة. عند تسجيل التنفيذ يُحسب موعد PPM التالي تلقائياً.</p>
   <h3>${ic('activity')} الربط مع نظام LIS</h3><ul><li>التطبيق <b>غير متصل مباشرة</b> بنظام LIS للمستشفى.</li><li>اكتب لكل محلول <b>رمز الاختبار في LIS</b> (مثل GLU، CREA، A1C).</li><li>صدّر من LIS تقرير عدد الاختبارات المنفذة (Workload) بصيغة Excel/CSV، ثم من <b>المخزون → خصم الاستهلاك من LIS</b> ارفع الملف وراجع المعاينة ثم طبّق الخصم. يُخصم من كل مكوّن مرتبط بالرمز ومن التشغيلة الأقرب انتهاءً، ويحذّرك التطبيق إذا رفعت نفس الملف مرتين.</li></ul>
@@ -1816,6 +1868,73 @@ function initPWA(){
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{}); // اختياري: يعمل إن وُجد sw.js بجانب الملف
 }
 
+/* ===== Levey-Jennings: الفترة + الطباعة + التصدير ===== */
+function ljPeriodOpts(runs){
+  const months = [...new Set(runs.map(r=>String(r.datetime).slice(0,7)))].sort().reverse();
+  return [['last30',L('آخر 30 نتيجة','Last 30 runs')],['last60',L('آخر 60 نتيجة','Last 60 runs')],...months.map(mo=>['m:'+mo, L('شهر ','Month ')+mo]),['all',L('كل النتائج','All runs')]];
+}
+function ljSelect(runs, per){
+  if (per==='all') return runs;
+  if (per==='last60') return runs.slice(-60);
+  if (per && per.startsWith('m:')) return runs.filter(r=>String(r.datetime).slice(0,7)===per.slice(2));
+  return runs.slice(-30);
+}
+const ljPeriodLabel = (runs, per) => (ljPeriodOpts(runs).find(o=>o[0]===per)||[,''])[1];
+function ljSection(mid, per, withTable=true){
+  const {m, runs, res} = qcEval(mid); const pr = ljSelect(runs, per); const st = qcStats(pr.map(r=>+r.value));
+  const cnt = k => pr.filter(r=>res[r.id].status===k).length;
+  const from = pr[0] ? fmtD(pr[0].datetime) : '—', to = pr.length ? fmtD(pr[pr.length-1].datetime) : '—';
+  return `<div class="lj-sec">
+    <table><tbody>
+      <tr><th>${L('الجهاز','Analyzer')}</th><td>${h(anName(m.analyzerId))}</td><th>${L('الاختبار','Test')}</th><td><b>${h(m.test)}</b> – Level ${h(m.level)}</td><th>${L('الفترة','Period')}</th><td class="ltr">${from} → ${to}</td></tr>
+      <tr><th>${L('مادة ضبط الجودة','QC material')}</th><td>${h(m.material)} ${m.manufacturer?'('+h(m.manufacturer)+')':''}</td><th>Lot</th><td class="ltr">${h(m.lot)}</td><th>${L('الصلاحية','Expiry')}</th><td>${fmtD(m.expiry)}</td></tr>
+      <tr><th>Target Mean / SD</th><td class="ltr">${fmtN(m.mean,3)} / ${fmtN(m.sd,3)} ${h(m.unit||'')}</td><th>Target CV%</th><td>${fmtN(m.sd/m.mean*100,2)}%</td><th>n</th><td>${st.n}</td></tr>
+      <tr><th>${L('المتوسط / SD الفعلي','Observed Mean / SD')}</th><td class="ltr">${fmtN(st.mean,3)} / ${fmtN(st.sd,3)}</td><th>${L('CV% الفعلي','Observed CV%')}</th><td>${fmtN(st.cv,2)}%</td><th>Bias%</th><td class="ltr">${st.n?fmtN((st.mean-m.mean)/m.mean*100,2)+'%':'—'}</td></tr>
+      <tr><th>${L('مقبول / تحذير / مرفوض','Accepted / Warning / Rejected')}</th><td colspan="5">${cnt('accept')} / ${cnt('warning')} / ${cnt('reject')} — ${L('قواعد Westgard','Westgard rules')}: <span class="ltr">${Object.keys(S().wg).filter(k=>S().wg[k]).map(k=>k.replace('_','-')).join(', ')}</span></td></tr>
+    </tbody></table>
+    <div style="margin:8px 0">${ljChart(m, pr, res)}</div>
+    ${withTable ? `<table><thead><tr><th>#</th><th>${L('التاريخ والوقت','Date/time')}</th><th>${L('النتيجة','Value')}</th><th>z</th><th>${L('الحالة','Status')}</th><th>${L('القاعدة','Rule')}</th><th>${L('الموظف','By')}</th><th>${L('الإجراء التصحيحي','Corrective action')}</th></tr></thead>
+      <tbody>${pr.map((r,i)=>`<tr><td>${i+1}</td><td class="ltr">${fmtDT(r.datetime)}</td><td class="ltr">${fmtN(r.value,3)}</td><td class="ltr">${res[r.id].z.toFixed(2)}</td><td>${lab(QST,res[r.id].status)}</td><td class="ltr">${res[r.id].rules.join(', ')}</td><td>${h(r.user||'')}</td><td>${h(r.corrective||'')}</td></tr>`).join('')||`<tr><td colspan="8">${L('لا توجد نتائج','No runs')}</td></tr>`}</tbody></table>` : ''}
+  </div>`;
+}
+async function printLJ(ids){
+  const per = UI.ljPeriod || 'last30';
+  const m0 = DB.qcMaterials.find(x=>x.id===ids[0]);
+  const title = `Levey-Jennings Chart – ${m0.test}`;
+  const sub = `${anName(m0.analyzerId)} • ${ljPeriodLabel(qcEval(ids[0]).runs, per)} • ${L('أصدره','By')}: ${currentUser()?.fullName||''} • ${nowLocal().replace('T',' ')}`;
+  $('#print-area').innerHTML = `<div dir="${LANG==='ar'?'rtl':'ltr'}">` + ids.map((id,i)=>`<div style="${i?'page-break-before:always;':''}">${printHeader(title, sub)}${ljSection(id, per)}
+    <div class="pr-sig"><div>${L('الفني','Technologist')}</div><div>${L('مشرف الجودة','QC Supervisor')}</div><div>${L('رئيس القسم','Head of Section')}</div></div></div>`).join('') +
+    `<p style="font-size:10px;color:#666;margin-top:14px">CHEMISTRY LAB MANAGER – ${L(...APP.hospital)} – ${L('تصميم وإعداد: فني مختبر / فهد محمد الجبالي','Designed by: Fahad Mohammed Aljebali')}</p></div>`;
+  audit('export','qcRuns',ids.join(','),`Levey-Jennings PDF – ${m0.test} (${ids.length})`); persist();
+  await outputPrint(`CLM_LJ_${m0.test.replace(/\W+/g,'_')}_${today()}`, true);
+}
+async function exportLJPng(mid){
+  const per = UI.ljPeriod || 'last30'; const {m, runs, res} = qcEval(mid); const pr = ljSelect(runs, per);
+  const wrap = document.createElement('div'); wrap.innerHTML = ljChart(m, pr, res); const svg = wrap.querySelector('svg');
+  const W = 760, H = 320, head = 70, sc = 2.5;
+  const img = new Image(); img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(svg));
+  try { await img.decode(); } catch(e){ return toast(L('تعذر إنشاء الصورة','Image failed'),'err'); }
+  const c = document.createElement('canvas'); c.width = W*sc; c.height = (H+head)*sc; const x = c.getContext('2d'); x.scale(sc, sc);
+  x.fillStyle = '#fff'; x.fillRect(0,0,W,H+head);
+  x.fillStyle = '#0f6b4f'; x.fillRect(0,0,W,4);
+  x.fillStyle = '#0f6b4f'; x.font = 'bold 17px Tajawal, Arial, sans-serif'; x.fillText(`Levey-Jennings – ${m.test} – Level ${m.level}`, 14, 28);
+  x.fillStyle = '#333'; x.font = '12px Tajawal, Arial, sans-serif';
+  x.fillText(`${anName(m.analyzerId)}  |  ${m.material}  |  Lot ${m.lot}  |  ${pr[0]?fmtD(pr[0].datetime):''} → ${pr.length?fmtD(pr[pr.length-1].datetime):''}  |  n=${pr.length}`, 14, 48);
+  x.fillStyle = '#777'; x.font = '11px Tajawal, Arial, sans-serif'; x.fillText('Al-Bukayriyah General Hospital – Chemistry – CHEMISTRY LAB MANAGER', 14, 64);
+  x.drawImage(img, 0, head, W, H);
+  const blob = await new Promise(r => c.toBlob(r, 'image/png'));
+  await downloadBlob(blob, `LJ_${m.test.replace(/\W+/g,'_')}_L${m.level}_${today()}.png`);
+  audit('export','qcRuns',mid,`Levey-Jennings PNG – ${m.test} L${m.level}`); persist();
+}
+async function exportLJXlsx(mid){
+  const per = UI.ljPeriod || 'last30'; const {m, runs, res} = qcEval(mid); const pr = ljSelect(runs, per); const st = qcStats(pr.map(r=>+r.value));
+  const rep = {type:`LJ_${m.test.replace(/\W+/g,'_')}_L${m.level}`, title:`Levey-Jennings – ${m.test} L${m.level} – ${anName(m.analyzerId)} – Lot ${m.lot}`,
+    cols:[{k:'n',l:'#'},{k:'dt',l:L('التاريخ والوقت','Date/time')},{k:'v',l:L('النتيجة','Value')},{k:'z',l:'z-score'},{k:'sdl',l:'SD'},{k:'st',l:L('الحالة','Status')},{k:'rules',l:L('القاعدة','Rule')},{k:'user',l:L('الموظف','By')},{k:'ca',l:L('الإجراء التصحيحي','Corrective action')}],
+    rows: pr.map((r,i)=>({n:i+1, dt:fmtDT(r.datetime), v:+r.value, z:+res[r.id].z.toFixed(2), sdl:(res[r.id].z>=0?'+':'')+res[r.id].z.toFixed(1)+'SD', st:lab(QST,res[r.id].status), rules:res[r.id].rules.join(', '), user:r.user||'', ca:r.corrective||''})),
+    summary:[['Target Mean', m.mean],['Target SD', m.sd],['Target CV%', +(m.sd/m.mean*100).toFixed(2)],['-3SD / +3SD', `${fmtN(m.mean-3*m.sd,3)} / ${fmtN(m.mean+3*m.sd,3)}`],['-2SD / +2SD', `${fmtN(m.mean-2*m.sd,3)} / ${fmtN(m.mean+2*m.sd,3)}`],['n', st.n],[L('المتوسط الفعلي','Observed mean'), +fmtN(st.mean,4).replace(/,/g,'')],[L('SD الفعلي','Observed SD'), +fmtN(st.sd,4).replace(/,/g,'')],[L('CV% الفعلي','Observed CV%'), +fmtN(st.cv,2).replace(/,/g,'')]], f:{}};
+  await exportXLSX(rep);
+}
+
 /* =====================================================================
    [9] REPORTS – التقارير والتصدير
    ===================================================================== */
@@ -1872,7 +1991,7 @@ function buildReport(type, f){
     case 'cal': cols=[C('analyzer',L('الجهاز','Analyzer')),C('test',L('الاختبار','Test')),C('calibrator',L('المعاير','Calibrator')),C('manufacturer',L('الشركة','Manufacturer')),C('lot','Cal Lot'),C('expiry',L('صلاحية المعاير','Expiry')),C('calDate',L('تاريخ المعايرة','Date')),C('nextDate',L('القادمة','Next')),C('res',L('النتيجة','Result')),C('st',L('الحالة','Status')),C('user',L('الموظف','By')),C('notes',L('ملاحظات','Notes'))];
       rows=DB.calibrations.filter(c=>anOk(c.analyzerId)&&inRange(c.calDate,f.from,f.to)).map(c=>({...c, analyzer:anName(c.analyzerId), res:lab(CRES,c.result), st:lab(CST,calStatus(c)), _sev:CST[calStatus(c)][2]})); break;
     case 'val': cols=[C('analyzer',L('الجهاز','Analyzer')),C('title',L('العنوان','Title')),C('type',L('النوع','Type')),C('date',L('التاريخ','Date')),C('values',L('القيم','Values')),C('preparedBy',L('أعدّه','Prepared by')),C('st',L('الحالة','Status')),C('approvedBy',L('اعتمده','Approved by'))];
-      rows=DB.validations.filter(v=>anOk(v.analyzerId)&&inRange(v.date,f.from,f.to)).map(v=>({...v, analyzer:anName(v.analyzerId), type:lab(VTYPE,v.vtype), values:(v.rows||[]).map(r=>`${r.param}: ${r.value} ${r.unit}`).join(' | '), st:lab(VST,v.status)})); break;
+      rows=DB.validations.filter(v=>anOk(v.analyzerId)&&inRange(v.date,f.from,f.to)).map(v=>({...v, analyzer:anName(v.analyzerId), type:vtypeLabel(v.vtype), values:(v.rows||[]).map(r=>`${r.param}: ${r.value} ${r.unit}`).join(' | '), st:lab(VST,v.status)})); break;
     case 'perf': {
       const from = f.from || addDays(today(),-30), to = f.to || today(); const hrs = (diffDays(from,to)+1)*24;
       cols=[C('analyzer',L('الجهاز','Analyzer')),C('status',L('الحالة','Status')),C('faults',L('الأعطال','Faults')),C('dt',L('التوقف (ساعة)','Downtime h')),C('uptime',L('الجاهزية %','Uptime %')),C('maintDone',L('صيانة منفذة','PM done')),C('maintOver',L('صيانة متأخرة','PM overdue')),C('qcRuns',L('نتائج QC','QC runs')),C('qcRej',L('QC مرفوض %','QC reject %')),C('calDue',L('معايرة مستحقة/متأخرة','Cal due')),C('reag',L('محاليل تحت الحد','Low reagents'))];
@@ -1921,6 +2040,7 @@ async function exportXLSX(rep){
 function exportCSV(rep){
   const esc = v => `"${String(v??'').replace(/"/g,'""')}"`;
   const lines = [rep.cols.map(c=>esc(c.l)).join(','), ...rep.rows.map(r=>rep.cols.map(c=>esc(r[c.k])).join(','))];
+  if (rep.summary && rep.summary.length) { lines.push(''); rep.summary.forEach(x=>lines.push(x.map(esc).join(','))); }
   downloadBlob(new Blob(['﻿'+lines.join('\r\n')], {type:'text/csv;charset=utf-8'}), repFileName(rep)+'.csv');
   audit('export','reports',rep.type,rep.title+' CSV'); persist();
 }
@@ -1944,12 +2064,13 @@ async function printValidation(id){
   const a = DB.analyzers.find(x=>x.id===v.analyzerId);
   $('#print-area').innerHTML = `<div dir="${LANG==='ar'?'rtl':'ltr'}">${printHeader(L('تقرير التحقق من أداء الجهاز','Device Validation Report'), `${h(v.title)} • ${fmtD(v.date)}`)}
     <table><tbody><tr><th>${L('الجهاز','Analyzer')}</th><td>${h(anName(v.analyzerId))}</td><th>${L('الرقم التسلسلي','Serial')}</th><td>${h(a?.serial||v.serial||'')}</td></tr>
-    <tr><th>${L('نوع التحقق','Type')}</th><td>${lab(VTYPE,v.vtype)}</td><th>Lot</th><td>${h(v.lot||'')}</td></tr>
+    <tr><th>${L('نوع التحقق','Type')}</th><td>${vtypeLabel(v.vtype)}</td><th>Lot</th><td>${h(v.lot||'')}</td></tr>
     <tr><th>${L('أعدّه','Prepared by')}</th><td>${h(v.preparedBy||'')}</td><th>${L('الحالة','Status')}</th><td>${lab(VST,v.status)}</td></tr>
     <tr><th>${L('اعتمده','Approved by')}</th><td>${h(v.approvedBy||'—')}</td><th>${L('تاريخ الاعتماد','Approved at')}</th><td>${fmtDT((v.approvedAt||'').slice(0,16))}</td></tr></tbody></table>
     <h3>${L('القيم المؤكدة','Confirmed values')}</h3><table><thead><tr><th>${L('المعامل','Parameter')}</th><th>${L('القيمة','Value')}</th><th>${L('الوحدة','Unit')}</th></tr></thead><tbody>${(v.rows||[]).map(r=>`<tr><td>${h(r.param)}</td><td>${h(r.value)}</td><td>${h(r.unit)}</td></tr>`).join('')||'<tr><td colspan="3">—</td></tr>'}</tbody></table>
     ${v.notes?`<p><b>${L('ملاحظات','Notes')}:</b> ${h(v.notes)}</p>`:''}${v.reviewNote?`<p><b>${L('ملاحظة المراجع','Reviewer note')}:</b> ${h(v.reviewNote)}</p>`:''}
     <p style="font-size:11px">${L('تم استخراج البيانات بمساعدة OCR ومراجعتها وتأكيدها يدوياً من قبل المعد. هذا التقرير لا يعتبر معتمداً إلا بتوقيع المعتمد.','Data extracted with OCR assistance and manually reviewed. Valid only when signed by the approver.')}</p>
+    ${(v.images||[]).filter(x=>/pdf/i.test(x.type||'')).length?`<p><b>${L('ملفات PDF مرفقة (محفوظة في سجل الجهاز)','Attached PDF files (kept in the analyzer record)')}:</b> ${(v.images||[]).filter(x=>/pdf/i.test(x.type||'')).map(x=>h(x.name)).join('، ')}</p>`:''}
     <div class="pr-imgs">${imgs.map(d=>`<img src="${d}">`).join('')}</div>
     <div class="pr-sig"><div>${L('المعد','Prepared by')}</div><div>${L('المراجع','Reviewed by')}</div><div>${L('المعتمد','Approved by')}</div></div></div>`;
   audit('export','validations',id,'Validation PDF'); persist();
@@ -2198,7 +2319,7 @@ async function seedDemo(keepUsers){
   db.calibrations = CL.map((c,i)=>({id:'c'+(i+1), analyzerId:c[0], test:c[1], calibrator:c[2], manufacturer:c[3], lot:c[4], expiry:d(180), calDate:c[5], nextDate:c[6], result:c[7], user:'فهد محمد الجبالي', notes:c[7]==='fail'?'إعادة المعايرة بعد إصلاح الفوتومتر':'', attachments:[], ...by}));
   db.validations = [
     {id:'v1', analyzerId:'a2', vtype:'precision', title:'تحقق الدقة بعد الصيانة السنوية – Glucose', date:d(-15), lot:'QC24A1', notes:'20 تكرار لكل مستوى', images:[], ocrText:'', rows:[{param:'Glucose L1 Mean',value:'5.21',unit:'mmol/L'},{param:'Glucose L1 CV',value:'1.4',unit:'%'},{param:'Glucose L2 Mean',value:'13.75',unit:'mmol/L'},{param:'Glucose L2 CV',value:'1.2',unit:'%'}], dates:[], status:'approved', preparedBy:'فهد محمد الجبالي', approvedBy:'فهد محمد الجبالي', approvedAt:new Date(Date.now()-12*864e5).toISOString(), reviewNote:'مطابق لمعايير القبول', reviewConfirmed:true, ...by},
-    {id:'v2', analyzerId:'a5', vtype:'accuracy', title:'التحقق من صحة HbA1c بعد تغيير العمود', date:d(-2), lot:'HC1-2405', notes:'', images:[], ocrText:'', rows:[{param:'HbA1c L1',value:'5.58',unit:'%'},{param:'HbA1c L2',value:'9.94',unit:'%'}], dates:[], status:'pending', preparedBy:'فهد محمد الجبالي', reviewConfirmed:true, ...by},
+    {id:'v2', analyzerId:'a5', vtype:'comparison', title:'مقارنة نتائج HbA1c بعد تغيير العمود', date:d(-2), lot:'HC1-2405', notes:'', images:[], ocrText:'', rows:[{param:'HbA1c L1',value:'5.58',unit:'%'},{param:'HbA1c L2',value:'9.94',unit:'%'}], dates:[], status:'pending', preparedBy:'فهد محمد الجبالي', reviewConfirmed:true, ...by},
   ];
   db.audit = [{id:uid(), ts:new Date().toISOString(), user:'system', userName:'System', action:'seed', ent:'system', recId:'', summary:L('تحميل البيانات التجريبية','Demo data loaded'), changes:null}];
   return db;
@@ -2287,6 +2408,10 @@ document.addEventListener('click', async e => {
       case 'quick-report': UI.repF = {type:t.dataset.v, from:t.dataset.v==='faults'?UI.faultMonth+'-01':addDays(today(),-30), to:today(), mfr:'', an:''}; location.hash = '#/reports'; break;
       case 'rep-xlsx': await exportXLSX(UI.rep); break;
       case 'rep-csv': exportCSV(UI.rep); break;
+      case 'lj-print': await printLJ([id]); break;
+      case 'lj-print-all': { const m = DB.qcMaterials.find(x=>x.id===id); const ids = DB.qcMaterials.filter(x=>x.analyzerId===m.analyzerId && x.test===m.test).sort((a,b)=>String(a.level).localeCompare(String(b.level))).map(x=>x.id); await printLJ(ids); break; }
+      case 'lj-png': await exportLJPng(id); break;
+      case 'lj-xlsx': await exportLJXlsx(id); break;
       case 'rep-pdf': await printReport(UI.rep); break;
       case 'xlsx-template': downloadTemplate(); break;
       case 'import-xlsx': { guard('reagents','c');
@@ -2333,6 +2458,7 @@ document.addEventListener('change', e => {
   if (t.dataset.rep) { UI.repF[t.dataset.rep] = t.value; if (t.dataset.rep==='type' && ROUTE.q.type) setQuery('type',''); else render(); }
   if (t.dataset.actChange==='an-status') { try { dbUpdate('analyzers', t.dataset.id, {status:t.value}, 'status-change'); toast(L('تم تحديث حالة الجهاز','Status updated'),'ok'); render(); } catch(err){ toast(err.message,'err'); render(); } }
   if (t.dataset.actChange==='fault-month') { UI.faultMonth = t.value; render(); }
+  if (t.dataset.actChange==='lj-period') { UI.ljPeriod = t.value; render(); }
 });
 let searchTimer;
 document.addEventListener('input', e => { const t = e.target; if (t.type==='search' && t.dataset.filter) { clearTimeout(searchTimer); searchTimer = setTimeout(()=>{ setQuery(t.dataset.filter, t.value); const el = $(`input[data-filter="${t.dataset.filter}"]`); if (el){ el.focus(); el.setSelectionRange(el.value.length, el.value.length);} }, 350); } });

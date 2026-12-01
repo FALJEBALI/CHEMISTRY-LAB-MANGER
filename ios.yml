@@ -1,0 +1,54 @@
+# بناء مشروع iOS على جهاز Mac سحابي (GitHub) والتحقق من أنه يُبنى بدون أخطاء.
+# الناتج: مشروع Xcode جاهز + نسخة للمحاكي. التثبيت على iPhone الحقيقي يتطلب توقيع Apple (انظر README).
+name: iOS – Build Xcode project
+
+on:
+  workflow_dispatch:
+
+jobs:
+  ios:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Copy offline libraries
+        run: npm run build
+
+      - name: Add iOS platform
+        run: |
+          if [ ! -d ios ]; then npx cap add ios; fi
+
+      - name: Generate icons & splash
+        run: npx capacitor-assets generate --ios --iconBackgroundColor "#0f6b4f" --splashBackgroundColor "#0f6b4f" --splashBackgroundColorDark "#083a2b"
+        continue-on-error: true
+
+      - name: Permissions (camera / photos)
+        run: node scripts/patch-native.mjs ios
+
+      - name: Sync web app into iOS project
+        run: npx cap sync ios
+
+      - name: Build for iOS Simulator (no signing – verification)
+        run: |
+          xcodebuild -workspace ios/App/App.xcworkspace -scheme App -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          (cd build/Build/Products/Debug-iphonesimulator && zip -qr ../../../../dist/ChemLabManager-Simulator.app.zip App.app)
+          zip -qr dist/ChemLabManager-iOS-Xcode-project.zip ios -x "ios/App/Pods/*" "ios/App/build/*"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChemLabManager-iOS
+          path: dist/
+          retention-days: 30
