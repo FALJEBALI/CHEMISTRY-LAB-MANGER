@@ -1,0 +1,11 @@
+{
+  "appId": "sa.bukayriyah.chemlab",
+  "appName": "Chem Lab Manager",
+  "webDir": "www",
+  "android": { "backgroundColor": "#f2f6f4" },
+  "ios": { "contentInset": "never", "backgroundColor": "#f2f6f4" },
+  "plugins": {
+    "SplashScreen": { "launchShowDuration": 1500, "launchAutoHide": true, "backgroundColor": "#0f6b4f", "showSpinner": false },
+    "StatusBar": { "overlaysWebView": false, "style": "DARK", "backgroundColor": "#0b5040" }
+  }
+}

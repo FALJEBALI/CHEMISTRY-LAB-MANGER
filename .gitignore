@@ -1,0 +1,8 @@
+node_modules/
+dist/
+build/
+www/libs/
+# مجلدات المنصات تُنشأ تلقائياً في GitHub Actions.
+# إذا أردت تعديلها يدوياً (Android Studio / Xcode) احذف السطرين التاليين وارفعها للمستودع.
+android/
+ios/
