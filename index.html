@@ -383,11 +383,19 @@ const BASE_MFR = Object.keys(MFR);
 function applyCustomMfr(){ for (const k of Object.keys(MFR)) if (!BASE_MFR.includes(k)) delete MFR[k]; Object.assign(MFR, (DB && DB.settings.customMfr) || {}); }
 const ANCAT = {chemistry:['كيمياء سريرية','Clinical Chemistry','b'], immuno:['مناعة','Immunoassay','b'], integrated:['نظام متكامل','Integrated system','b'], electrophoresis:['فصل كهربائي','Electrophoresis','b'], hplc:['HPLC / HbA1c','HPLC / HbA1c','b'], bloodgas:['غازات الدم','Blood Gas','b'], urine:['تحليل البول','Urinalysis','b'], other:['أخرى','Other','b']};
 const LISIF = {none:['غير مربوط','Not connected','gray'], astm:['ASTM (E1394 / LIS2-A2)','ASTM','b'], hl7:['HL7','HL7','b'], file:['ملفات (تصدير/استيراد)','File export/import','b'], middleware:['عبر Middleware','Via middleware','b']};
+/* EQA (RIQAS) */
+const EQST  = {upcoming:['لم تبدأ','Upcoming','gray'], open:['مفتوحة للتحليل','Open','b'], due:['قارب موعد التسليم','Due soon','y'], overdue:['متأخرة','Overdue','r'], submitted:['أُرسلت – بانتظار التقرير','Submitted','b'], evaluated:['تم التقييم','Evaluated','g']};
+const EQRES = {acc:['مقبول','Acceptable','g'], warn:['تحذير','Warning','y'], unacc:['غير مقبول','Unacceptable','r'], na:['بانتظار التقييم','Pending','gray']};
+/* السياسات الداخلية */
+const POLCAT = {policy:['سياسة Policy','Policy','b'], sop:['إجراء عمل SOP','SOP','b'], wi:['تعليمات عمل','Work Instruction','b'], form:['نموذج Form','Form','b'], manual:['دليل Manual','Manual','b'], other:['أخرى','Other','b']};
+const POLST = {active:['سارية','Active','g'], review:['قيد المراجعة','Under review','y'], obsolete:['ملغاة / قديمة','Obsolete','gray']};
+const POLREV = {ok:['المراجعة في موعدها','Review OK','g'], due:['تستحق المراجعة قريباً','Review due soon','y'], overdue:['تجاوزت موعد المراجعة','Review overdue','r'], obsolete:['ملغاة','Obsolete','gray']};
 const QCLEVEL = {'1':['Level 1','Level 1','b'],'2':['Level 2','Level 2','b'],'3':['Level 3','Level 3','b']};
 const WG_RULES = {'1_2s':'1-2s (تحذير/Warning)','1_3s':'1-3s','2_2s':'2-2s','R_4s':'R-4s','4_1s':'4-1s','10x':'10x','trend':'Trend 6 (تحذير/Warning)'};
 
 const DEFAULT_SETTINGS = {
   expiryWarnDays:30, criticalPct:50, maintAlertDays:7, calAlertDays:7,
+  eqaAlertDays:3, eqaSdiLimit:2, policyReviewDays:30,
   wg:{'1_2s':true,'1_3s':true,'2_2s':true,'R_4s':true,'4_1s':true,'10x':true,'trend':true},
   logos:{}, lang:'ar'
 };
@@ -424,6 +432,8 @@ const ICONS = {
   book:'<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V2H6.5A2.5 2.5 0 0 0 4 4.5z"/><path d="M6.5 17A2.5 2.5 0 0 0 4 19.5 2.5 2.5 0 0 0 6.5 22H20v-5"/>',
   more:'<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>',
   cart:'<circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.7 13.4a2 2 0 0 0 2 1.6h9.7a2 2 0 0 0 2-1.6L23 6H6"/>',
+  target:'<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
+  filecheck:'<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="m9 15 2 2 4-4"/>',
   scan:'<path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 12h10"/>',
   clock:'<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
   calendar:'<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
@@ -592,7 +602,7 @@ const IDB = {
 };
 function emptyDB(){
   return {meta:{created:new Date().toISOString(), version:1}, settings:JSON.parse(JSON.stringify(DEFAULT_SETTINGS)),
-    users:[], reagents:[], orders:[], analyzers:[], maintenance:[], faults:[], qcMaterials:[], qcRuns:[], calibrations:[], validations:[], suppliers:[], audit:[], trash:[]};
+    users:[], reagents:[], orders:[], analyzers:[], maintenance:[], faults:[], qcMaterials:[], qcRuns:[], calibrations:[], validations:[], suppliers:[], eqa:[], policies:[], audit:[], trash:[]};
 }
 function persist(){
   try { localStorage.setItem(LS_KEY, JSON.stringify(DB)); }
@@ -629,8 +639,8 @@ async function hashPw(user, pw){
 /* مصفوفة الصلاحيات: c=إضافة r=عرض u=تعديل d=حذف */
 const PERMS = {
   admin: '*',
-  inventory: { reagents:'cru', orders:'crud', suppliers:'r', analyzers:'r', maintenance:'r', faults:'r', qcMaterials:'r', qcRuns:'r', calibrations:'r', validations:'r', reports:'r', dashboard:'r' },
-  viewer:    { reagents:'r', orders:'r', suppliers:'r', analyzers:'r', maintenance:'r', faults:'r', qcMaterials:'r', qcRuns:'r', calibrations:'r', validations:'r', reports:'r', dashboard:'r' },
+  inventory: { reagents:'cru', orders:'crud', suppliers:'r', eqa:'r', policies:'r', analyzers:'r', maintenance:'r', faults:'r', qcMaterials:'r', qcRuns:'r', calibrations:'r', validations:'r', reports:'r', dashboard:'r' },
+  viewer:    { reagents:'r', orders:'r', suppliers:'r', eqa:'r', policies:'r', analyzers:'r', maintenance:'r', faults:'r', qcMaterials:'r', qcRuns:'r', calibrations:'r', validations:'r', reports:'r', dashboard:'r' },
 };
 function can(ent, op){
   if (!SESSION) return false;
@@ -679,6 +689,8 @@ function recLabel(ent, r){
     case 'calibrations': return `${anName(r.analyzerId)} – ${r.test}`;
     case 'validations': return `${anName(r.analyzerId)} – ${r.title||''}`;
     case 'suppliers': return r.company;
+    case 'eqa': return `${r.program||'EQA'} C${r.cycle||''}-S${r.sampleNo||''} – ${anName(r.analyzerId)}`;
+    case 'policies': return `${r.code?r.code+' – ':''}${r.title||''} v${r.version||''}`;
     case 'users': return r.username;
     default: return r.name || r.id;
   }
@@ -821,6 +833,32 @@ const SCHEMA = {
     F('products','المنتجات التي يوفرها','Products Supplied','textarea',{full:1}),
     F('notes','ملاحظات','Notes','textarea',{full:1}),
   ]},
+  eqa:{ar:'عينة ضبط جودة خارجي', en:'EQA Sample', fields:[
+    F('program','البرنامج','Programme','text',{req:1, list:'eqaprog', def:()=> 'RIQAS Monthly Clinical Chemistry'}),
+    F('provider','الجهة المنظمة','Provider','text',{def:()=> 'RIQAS (Randox)'}),
+    F('cycle','رقم الدورة Cycle','Cycle No.','text',{req:1}),
+    F('sampleNo','رقم العينة Sample','Sample No.','text',{req:1}),
+    F('analyzerId','الجهاز','Analyzer','select',{req:1, options:v=>[...(v&&v.__new?[['__all',L('✱ جميع الأجهزة (عينة لكل جهاز)','✱ All analyzers (one record each)')]]:[]), ...anOptsAll()]}),
+    F('labId','رقم المختبر في RIQAS','Lab ID'),
+    F('received','تاريخ استلام العينة','Received','date',{def:()=>today()}),
+    F('startDate','تاريخ بدء التحليل','Analysis start','date',{req:1, def:()=>today()}),
+    F('endDate','آخر موعد لإرسال النتائج','Submission deadline','date',{req:1, def:()=>addDays(today(),14)}),
+    F('notes','ملاحظات','Notes','textarea',{full:1}),
+    F('attachments','تقرير RIQAS / المرفقات (PDF)','RIQAS report / attachments','files',{full:1}),
+  ]},
+  policies:{ar:'وثيقة / سياسة', en:'Policy document', fields:[
+    F('code','رمز الوثيقة','Document code','text',{def:()=> 'CHEM-POL-'}),
+    F('title','عنوان السياسة / الإجراء','Title','text',{req:1}),
+    F('category','التصنيف','Category','select',{req:1, options:()=>optsMap(POLCAT), def:()=>'policy'}),
+    F('version','رقم الإصدار','Version','text',{req:1, def:()=> '1.0'}),
+    F('effectiveDate','تاريخ السريان','Effective date','date',{req:1, def:()=>today()}),
+    F('reviewDate','تاريخ المراجعة القادمة','Next review date','date',{req:1, def:()=>addDays(today(),365)}),
+    F('owner','أعدّها','Prepared by','text',{list:'users'}),
+    F('approvedBy','اعتمدها','Approved by','text',{list:'users'}),
+    F('status','الحالة','Status','select',{req:1, options:()=>optsMap(POLST), def:()=>'active'}),
+    F('file','ملف السياسة (PDF)','Policy file (PDF)','pdf',{req:1}),
+    F('notes','ملاحظات / ملخص','Notes / summary','textarea',{full:1}),
+  ]},
   users:{ar:'مستخدم', en:'User', fields:[
     F('fullName','الاسم الكامل','Full Name','text',{req:1}),
     F('username','اسم المستخدم','Username','text',{req:1}),
@@ -899,6 +937,19 @@ function computeAlerts(){
       else if (s==='due') A.push({sev:'y', mod:'cal', ic:'gauge', key:'cd:'+c.id+c.nextDate, t:L(`معايرة مستحقة: ${c.test} – ${anName(c.analyzerId)} (${daysLeftTxt(c.nextDate)})`,`Calibration due: ${c.test} – ${anName(c.analyzerId)} (${daysLeftTxt(c.nextDate)})`), link:'#/calibration'}); }
     for (const v of DB.validations) if (v.status==='pending') A.push({sev:'b', mod:'val', ic:'camera', key:'v:'+v.id, t:L(`تحقق بانتظار الاعتماد: ${v.title}`,`Validation pending approval: ${v.title}`), link:'#/validation'});
   }
+  if (role !== 'inventory') {
+    for (const e of DB.eqa) { const st = eqaStatus(e);
+      if (st==='overdue') A.push({sev:'r', mod:'eqa', ic:'target', key:'eqo:'+e.id, t:L(`EQA متأخرة: ${recLabel('eqa',e)} (الموعد ${fmtD(e.endDate)})`,`EQA overdue: ${recLabel('eqa',e)}`), link:'#/eqa'});
+      else if (st==='due') A.push({sev:'y', mod:'eqa', ic:'target', key:'eqd:'+e.id, t:L(`EQA: آخر موعد للإرسال ${daysLeftTxt(e.endDate)} – ${recLabel('eqa',e)}`,`EQA deadline ${daysLeftTxt(e.endDate)} – ${recLabel('eqa',e)}`), link:'#/eqa'});
+      const bad = (e.results||[]).filter(r=>eqaGrade(r)==='unacc');
+      if (bad.length && !e.caDone) A.push({sev:'r', mod:'eqa', ic:'target', key:'equ:'+e.id, t:L(`EQA نتائج غير مقبولة (${bad.map(r=>r.test).join(', ')}) – ${recLabel('eqa',e)}`,`EQA unacceptable (${bad.map(r=>r.test).join(', ')})`), link:'#/eqa?id='+e.id});
+    }
+  }
+  if (role === 'admin') for (const p of DB.policies) { const rv = polReview(p);
+    if (rv==='overdue') A.push({sev:'r', mod:'pol', ic:'filecheck', key:'po:'+p.id, t:L(`سياسة تجاوزت موعد المراجعة: ${p.title}`,`Policy review overdue: ${p.title}`), link:'#/policies'});
+    else if (rv==='due') A.push({sev:'y', mod:'pol', ic:'filecheck', key:'pd:'+p.id, t:L(`سياسة تستحق المراجعة ${daysLeftTxt(p.reviewDate)}: ${p.title}`,`Policy review due: ${p.title}`), link:'#/policies'}); }
+  const unread = DB.policies.filter(p => p.status==='active' && !polAcked(p));
+  if (unread.length) A.push({sev:'b', mod:'pol', ic:'filecheck', key:'pu:'+unread.map(p=>p.id+p.version).join(','), t:L(`لديك ${unread.length} سياسة/إجراء لم تؤكد الاطلاع عليها`,`${unread.length} policies awaiting your acknowledgment`), link:'#/policies?mine=1'});
   return A.sort((a,b) => sevOrder[a.sev]-sevOrder[b.sev]);
 }
 
@@ -961,6 +1012,11 @@ function fieldHTML(f, v, vals){
     case 'datetime': inp = `<input type="datetime-local" ${nm} value="${h(val)}" ${rq}>`; break;
     case 'color': inp = `<input type="color" ${nm} value="${h(val||'#13805e')}" style="height:42px;padding:3px;width:100%">`; break;
     case 'password': inp = `<input type="password" ${nm} autocomplete="new-password" placeholder="${FORM?.id?L('اتركه فارغاً لعدم التغيير','Leave blank to keep'):''}">`; break;
+    case 'pdf': {   // ملف PDF واحد من مدير الملفات
+      const ex = Array.isArray(val) ? val : [];
+      FORM.files[f.key] = {existing:[...ex], added:[]};
+      inp = `<div class="att" id="att_${f.key}">${ex.map(a=>thumb(a,true)).join('')}</div>
+        <label class="btn sm pri" style="margin-top:8px">${ic('report')} ${L('اختيار ملف PDF من الجهاز','Choose PDF file')}<input type="file" accept="application/pdf,.pdf" hidden data-files="${f.key}" data-single="1" data-pdf="1"></label>`; break; }
     case 'files': {
       const ex = Array.isArray(val) ? val : [];
       FORM.files[f.key] = {existing:[...ex], added:[]};
@@ -975,7 +1031,7 @@ function fieldHTML(f, v, vals){
         <canvas class="sig" data-sig="${f.key}"></canvas><button type="button" class="btn sm" style="margin-top:6px" data-act="sig-clear" data-key="${f.key}">${ic('restore')} ${L('مسح التوقيع','Clear')}</button>`; break; }
     default: inp = `<input type="${['email','tel'].includes(f.type)?f.type:'text'}" ${nm} value="${h(val)}" ${rq} ${f.list?`list="dl_${f.list}"`:''}>`;
   }
-  return `<div class="${f.full||['textarea','files','signature'].includes(f.type)?'full':''}" data-field="${f.key}"><label class="fl">${h(fLabel(f))}${f.req?' <span class="req">*</span>':''}</label>${inp}</div>`;
+  return `<div class="${f.full||['textarea','files','signature','pdf'].includes(f.type)?'full':''}" data-field="${f.key}"><label class="fl">${h(fLabel(f))}${f.req?' <span class="req">*</span>':''}</label>${inp}</div>`;
 }
 /* openForm: {title, fields, values, onSave(vals), wide} */
 function openForm(o){
@@ -983,7 +1039,8 @@ function openForm(o){
   const vals = Object.assign({}, o.values||{});
   for (const f of o.fields) if (vals[f.key]===undefined && f.def) vals[f.key] = f.def();
   const body = `<form id="genForm" class="fgrid" novalidate>${o.fields.map(f=>fieldHTML(f, vals[f.key], vals)).join('')}</form>
-    <datalist id="dl_users">${DB.users.map(u=>`<option value="${h(u.fullName)}">`).join('')}</datalist>`;
+    <datalist id="dl_users">${DB.users.map(u=>`<option value="${h(u.fullName)}">`).join('')}</datalist>
+    <datalist id="dl_eqaprog">${[...new Set(['RIQAS Monthly Clinical Chemistry','RIQAS Glycated Haemoglobin (HbA1c)','RIQAS Immunoassay', ...DB.eqa.map(e=>e.program)])].map(x=>`<option value="${h(x)}">`).join('')}</datalist>`;
   openModal(o.title, body, `<button class="btn" data-act="close-modal">${L('إلغاء','Cancel')}</button><button class="btn pri" id="btnSave">${ic('check')} ${L('حفظ','Save')}</button>`, o.wide);
   const form = $('#genForm');
   // القوائم المعتمدة على حقول أخرى (مثل الجهاز حسب الشركة)
@@ -1001,6 +1058,8 @@ function openForm(o){
   // المرفقات
   $$('input[data-files]', form).forEach(inp => inp.addEventListener('change', async () => {
     const key = inp.dataset.files;
+    if (inp.dataset.pdf && [...inp.files].some(f => !(/pdf/i.test(f.type) || /\.pdf$/i.test(f.name)))) { toast(L('يُقبل ملف PDF فقط','PDF files only'),'err'); inp.value=''; return; }
+    if (inp.dataset.single && inp.files.length) { FORM.files[key] = {existing:[], added:[]}; $('#att_'+key).innerHTML=''; }
     for (const file of inp.files) {
       try { const meta = await storeFile(file); FORM.files[key].added.push(meta); $('#att_'+key).insertAdjacentHTML('beforeend', thumb(meta, true)); }
       catch(e){ toast(e.message,'err'); }
@@ -1012,10 +1071,10 @@ function openForm(o){
   $('#btnSave').onclick = async () => {
     const v = collectSimple(form, o.fields);
     for (const f of o.fields) {
-      if (f.type==='files') { const st = FORM.files[f.key]; v[f.key] = [...st.existing, ...st.added]; }
+      if (f.type==='files' || f.type==='pdf') { const st = FORM.files[f.key]; v[f.key] = [...st.existing, ...st.added]; }
       if (f.type==='signature') { const st = FORM.sig[f.key]; v[f.key] = st.drawn ? st.canvas.toDataURL('image/png') : st.existing; }
     }
-    const miss = o.fields.filter(f => f.req && (v[f.key]===''||v[f.key]==null));
+    const miss = o.fields.filter(f => f.req && (v[f.key]===''||v[f.key]==null||(Array.isArray(v[f.key])&&!v[f.key].length)));
     $$('[data-field]', form).forEach(d => d.querySelector('input,select,textarea')?.style.removeProperty('border-color'));
     if (miss.length) { miss.forEach(f => { const el=form.elements[f.key]; if(el) el.style.borderColor='var(--red)'; }); return toast(L('يرجى تعبئة الحقول المطلوبة: ','Required: ') + miss.map(fLabel).join('، '),'err'); }
     try { const ok = await o.onSave(v); if (ok !== false) { closeModal(); render(); } }
@@ -1025,7 +1084,7 @@ function openForm(o){
 function collectSimple(form, fields){
   const v = {};
   for (const f of fields) {
-    if (['files','signature'].includes(f.type)) continue;
+    if (['files','signature','pdf'].includes(f.type)) continue;
     const el = form.elements[f.key]; if (!el) continue;
     let x = el.value.trim();
     if (f.type==='number') x = x==='' ? '' : +x;
@@ -1048,6 +1107,7 @@ function openEntityForm(ent, id, preset={}){
   guard(ent, id ? 'u' : 'c');
   let values = rec ? {...rec} : {...preset};
   if (ent==='users' && rec) { values.active = rec.active===false ? '0' : '1'; values.password=''; }
+  if (ent==='eqa' && !rec) values.__new = true;
   openForm({ title: `${id?L('تعديل','Edit'):L('إضافة','Add')} ${L(sc.ar, sc.en)}`, fields: sc.fields.filter(f=>!(f.createOnly && id)), values, wide: ['maintenance','faults'].includes(ent),
     onSave: async v => {
       if (ent==='users') {
@@ -1060,6 +1120,10 @@ function openEntityForm(ent, id, preset={}){
         if (rec && rec.username===SESSION.username && (v.role!=='admin' || !v.active)) throw new Error(L('لا يمكنك تقليل صلاحياتك أو إيقاف حسابك','You cannot demote/disable yourself'));
       }
       const pm = v.pmTemplate; delete v.pmTemplate;
+      if (ent==='eqa' && !id && v.analyzerId==='__all') {
+        DB.analyzers.forEach(a => dbCreate('eqa', {...v, analyzerId:a.id, results:[], attachments:[...(v.attachments||[])]}));
+        toast(L(`تمت إضافة العينة لـ ${DB.analyzers.length} أجهزة`,`Added for ${DB.analyzers.length} analyzers`),'ok'); return; }
+      if (ent==='eqa' && !id) v.results = [];
       if (id) { dbUpdate(ent, id, v); toast(L('تم حفظ التعديلات','Saved'),'ok'); }
       else {
         const rec2 = dbCreate(ent, v); toast(L('تمت الإضافة','Added'),'ok');
@@ -1076,7 +1140,7 @@ function viewRecord(ent, id){
   const sc = SCHEMA[ent]; const r = DB[ent].find(x=>x.id===id); if(!r) return;
   const show = f => {
     const v = r[f.key];
-    if (f.type==='files') return Array.isArray(v)&&v.length ? `<div class="att">${v.map(a=>thumb(a)).join('')}</div>` : '—';
+ if (f.type==='files'||f.type==='pdf') return Array.isArray(v)&&v.length ? `<div class="att">${v.map(a=>thumb(a)).join('')}</div>` : '—';
     if (f.type==='signature') return v ? `<img src="${h(v)}" style="height:60px;background:#fff;border:1px solid var(--line);border-radius:6px">` : '—';
     if (f.type==='password') return '••••••';
     if (f.type==='select') { const o=(typeof f.options==='function'?f.options(r):f.options)||[]; const m=o.find(x=>String(x[0])===String(v)); return h(m?m[1]:(v??'—')); }
@@ -1167,6 +1231,8 @@ const NAV = [
   {k:'qc',         ic:'activity',  ar:'ضبط الجودة', en:'Quality Control', sec:3},
   {k:'calibration',ic:'gauge',     ar:'المعايرة', en:'Calibration', sec:3},
   {k:'validation', ic:'camera',    ar:'التحقق من الأجهزة', en:'Validation', sec:3},
+  {k:'eqa',        ic:'target',    ar:'الجودة الخارجية EQA', en:'External QC (EQA)', sec:3},
+  {k:'policies',   ic:'filecheck', ar:'السياسات الداخلية', en:'Internal Policy Manual', sec:4},
   {k:'suppliers',  ic:'truck',     ar:'الموردون', en:'Suppliers', sec:4},
   {k:'reports',    ic:'report',    ar:'التقارير', en:'Reports', sec:4},
   {k:'users',      ic:'users',     ar:'المستخدمون', en:'Users', sec:5, admin:1},
@@ -1403,20 +1469,21 @@ VIEWS.analyzer = () => {
   const Q_ = DB.qcMaterials.filter(x=>x.analyzerId===id);
   const V_ = DB.validations.filter(x=>x.analyzerId===id);
   const R_ = DB.reagents.filter(x=>x.analyzerId===id);
-  const T = [['faults',L('سجل الأعطال','Faults'),F_.length],['maintenance',L('سجل الصيانة','Maintenance'),M_.length],['calibration',L('سجل المعايرة','Calibration'),C_.length],['qc',L('سجل ضبط الجودة','QC'),Q_.length],['validation',L('سجل التحقق','Validation'),V_.length],['reagents',L('المحاليل','Reagents'),R_.length]];
+  const T = [['faults',L('سجل الأعطال','Faults'),F_.length],['maintenance',L('سجل الصيانة','Maintenance'),M_.length],['calibration',L('سجل المعايرة','Calibration'),C_.length],['qc',L('سجل ضبط الجودة','QC'),Q_.length],['validation',L('سجل التحقق','Validation'),V_.length],['eqa','EQA',DB.eqa.filter(x=>x.analyzerId===id).length],['reagents',L('المحاليل','Reagents'),R_.length]];
   let content = '';
   if (tab==='faults') content = faultTable(F_);
   if (tab==='maintenance') content = maintTable(M_);
   if (tab==='calibration') content = calTable(C_);
   if (tab==='qc') content = qcMaterialTable(Q_);
   if (tab==='validation') content = valTable(V_);
+  if (tab==='eqa') content = eqaTable(DB.eqa.filter(x=>x.analyzerId===id));
   if (tab==='reagents') content = reagentTable(R_);
   const dt = F_.reduce((s,f)=>s+downtimeH(f),0);
   return `<div class="card" style="margin-bottom:12px"><div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">${mlogo(a.manufacturer,true)}<div style="flex:1;min-width:180px"><h1 style="margin:0;font-size:20px">${h(MFR[a.manufacturer]?.short)} ${h(a.model)}</h1><div class="small mut">${h(a.location||'')} • ${L('إجمالي التوقف','Total downtime')}: <b>${fmtN(dt,1)} ${L('ساعة','h')}</b></div></div>${statusSel}
     <a class="btn" href="#/analyzers">${L('رجوع','Back')}</a>${can('analyzers','u')?`<button class="btn" data-act="edit" data-ent="analyzers" data-id="${id}">${ic('edit')} ${L('تعديل','Edit')}</button>`:''}${can('analyzers','d')?`<button class="btn dan" data-act="del" data-ent="analyzers" data-id="${id}">${ic('trash')}</button>`:''}</div>
     <div style="margin-top:12px">${info}</div></div>
     <div class="tabs">${T.map(t=>`<button class="${tab===t[0]?'on':''}" data-act="tab" data-k="anTab" data-v="${t[0]}">${t[1]} (${t[2]})</button>`).join('')}</div>
-    <div class="toolbar">${tab==='faults'?addBtn('faults',L('تسجيل عطل','Report fault'),{analyzerId:id}):tab==='maintenance'?addBtn('maintenance',L('إضافة صيانة','Add maintenance'),{analyzerId:id}):tab==='calibration'?addBtn('calibrations',L('إضافة معايرة','Add calibration'),{analyzerId:id}):tab==='qc'?addBtn('qcMaterials',L('إضافة مادة QC','Add QC material'),{analyzerId:id}):tab==='validation'&&can('validations','c')?`<a class="btn pri" href="#/validation?new=1&an=${id}">${ic('camera')} ${L('تحقق جديد','New validation')}</a>`:''}</div>` + content;
+    <div class="toolbar">${tab==='faults'?addBtn('faults',L('تسجيل عطل','Report fault'),{analyzerId:id}):tab==='maintenance'?addBtn('maintenance',L('إضافة صيانة','Add maintenance'),{analyzerId:id}):tab==='calibration'?addBtn('calibrations',L('إضافة معايرة','Add calibration'),{analyzerId:id}):tab==='qc'?addBtn('qcMaterials',L('إضافة مادة QC','Add QC material'),{analyzerId:id}):tab==='eqa'?addBtn('eqa',L('عينة EQA جديدة','New EQA sample'),{analyzerId:id}):tab==='validation'&&can('validations','c')?`<a class="btn pri" href="#/validation?new=1&an=${id}">${ic('camera')} ${L('تحقق جديد','New validation')}</a>`:''}</div>` + content;
 };
 
 /* ---------------- Maintenance ---------------- */
@@ -1703,6 +1770,171 @@ function decideValidation(id, decision){
     onSave: v => { dbUpdate('validations', id, {status:decision, approvedBy:currentUser()?.fullName, approvedAt:new Date().toISOString(), reviewNote:v.reviewNote}, 'validation-'+decision); toast(L('تم','Done'),'ok'); }});
 }
 
+/* ---------------- External QC (EQA – RIQAS) ----------------
+   عينة شهرية لكل جهاز: فترة تحليل (من يوم إلى يوم) + نتائج جميع التحاليل
+   التقييم: SDI = (نتيجتنا − القيمة المستهدفة) / SD ، و %Dev = الفرق / المستهدف × 100
+   القبول: |SDI| ≤ الحد (افتراضي 2) – أو |%Dev| ≤ TEa% إذا أُدخل TEa بدل SD          */
+function eqaStatus(e){
+  if (e.submittedDate) return (e.results||[]).some(r => r.target!=='' && r.target!=null) ? 'evaluated' : 'submitted';
+  const t = today();
+  if (e.startDate && t < e.startDate) return 'upcoming';
+  if (e.endDate && t > e.endDate) return 'overdue';
+  if (e.endDate && diffDays(t, e.endDate) <= +S().eqaAlertDays) return 'due';
+  return 'open';
+}
+function eqaCalc(r){
+  const res = r.result===''||r.result==null ? NaN : +r.result, tg = r.target===''||r.target==null ? NaN : +r.target, sd = +r.sd || 0;
+  return {sdi: (!isNaN(res)&&!isNaN(tg)&&sd) ? (res-tg)/sd : null, dev: (!isNaN(res)&&!isNaN(tg)&&tg) ? (res-tg)/tg*100 : null};
+}
+function eqaGrade(r){
+  const c = eqaCalc(r); const lim = +S().eqaSdiLimit || 2;
+  if (c.sdi!=null) { const a = Math.abs(c.sdi); return a<=lim ? 'acc' : a<=3 ? 'warn' : 'unacc'; }
+  if (c.dev!=null && +r.tea) return Math.abs(c.dev) <= +r.tea ? 'acc' : 'unacc';
+  return 'na';
+}
+function eqaTable(rows){
+  return table([
+    {l:L('البرنامج / الدورة / العينة','Programme / cycle / sample'), cls:'main', f:e=>`${h(e.program)}<div class="small mut ltr" style="text-align:start">Cycle ${h(e.cycle)} • Sample ${h(e.sampleNo)}</div>`},
+    {l:L('الجهاز','Analyzer'), f:e=>h(anName(e.analyzerId))},
+    {l:L('فترة التحليل','Analysis window'), f:e=>`<span class="nowrap ltr">${fmtD(e.startDate)} → ${fmtD(e.endDate)}</span>${['open','due','overdue','upcoming'].includes(eqaStatus(e))?`<div class="small mut">${L('آخر موعد','Deadline')} ${daysLeftTxt(e.endDate)}</div>`:''}`},
+    {l:L('الحالة','Status'), f:e=>badge(EQST,eqaStatus(e))},
+    {l:L('النتائج','Results'), f:e=>{ const R=e.results||[]; if(!R.length) return '—'; const c=k=>R.filter(r=>eqaGrade(r)===k).length;
+      return `${R.length} ${L('تحليل','tests')}<div class="small">${c('acc')?`<span style="color:var(--grn)">✔${c('acc')}</span> `:''}${c('warn')?`<span style="color:var(--yel)">⚠${c('warn')}</span> `:''}${c('unacc')?`<span style="color:var(--red)">✖${c('unacc')}</span>`:''}</div>`; }},
+    {l:L('الإرسال','Submitted'), f:e=>e.submittedDate?`${fmtD(e.submittedDate)}<div class="small mut">${h(e.submittedBy||'')}</div>`:'—'},
+    {l:'', cls:'acts-td', f:e=>`<div class="acts"><button class="btn sm ${can('eqa','u')?'pri':''}" data-act="eqa-results" data-id="${e.id}">${ic(can('eqa','u')?'edit':'eye')} ${can('eqa','u')?L('النتائج','Results'):L('عرض','View')}</button><button class="ibtn" title="PDF" data-act="eqa-print" data-id="${e.id}">${ic('printer')}</button>${can('eqa','u')?`<button class="ibtn" data-act="edit" data-ent="eqa" data-id="${e.id}">${ic('edit')}</button>`:''}${can('eqa','d')?`<button class="ibtn dan" data-act="del" data-ent="eqa" data-id="${e.id}">${ic('trash')}</button>`:''}</div>`}],
+    [...rows].sort((a,b)=>String(b.startDate).localeCompare(String(a.startDate))));
+}
+VIEWS.eqa = () => {
+  const q = ROUTE.q;
+  if (can('eqa','c')) FAB_ACTION = () => openEntityForm('eqa');
+  const rows = DB.eqa.filter(e => (!q.an||e.analyzerId===q.an) && (!q.prog||e.program===q.prog) && (!q.st||eqaStatus(e)===q.st));
+  const cnt = fn => DB.eqa.filter(fn).length;
+  const sel = (k, opts, all) => `<select data-filter="${k}"><option value="">${all}</option>${opts.map(o=>`<option value="${h(o[0])}" ${q[k]===o[0]?'selected':''}>${h(o[1])}</option>`).join('')}</select>`;
+  // ملخص الأداء: SDI لكل تحليل عبر آخر 6 عينات للجهاز المختار
+  const pan = q.an || DB.analyzers[0]?.id;
+  const S6 = DB.eqa.filter(e=>e.analyzerId===pan && (e.results||[]).length).sort((a,b)=>String(a.startDate).localeCompare(String(b.startDate))).slice(-6);
+  const tests = [...new Set(S6.flatMap(e=>e.results.map(r=>r.test)))];
+  const cell = r => { if(!r) return '<td>—</td>'; const g=eqaGrade(r), c=eqaCalc(r); const col={acc:'var(--grn-bg)',warn:'var(--yel-bg)',unacc:'var(--red-bg)',na:'#fff'}[g];
+    return `<td style="background:${col};text-align:center" class="ltr">${c.sdi!=null?c.sdi.toFixed(2):c.dev!=null?c.dev.toFixed(1)+'%':'·'}</td>`; };
+  const perf = S6.length ? `<div class="card" style="margin-top:12px"><h3>${ic('activity')} ${L('ملخص الأداء (SDI) – آخر 6 عينات','Performance summary (SDI) – last 6 samples')}: ${h(anName(pan))}</h3>
+    <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px;min-width:${180+S6.length*80}px"><thead><tr style="background:var(--g50)"><th style="padding:7px;text-align:start">${L('التحليل','Test')}</th>${S6.map(e=>`<th style="padding:7px" class="ltr">C${h(e.cycle)}-S${h(e.sampleNo)}<div class="small mut">${fmtD(e.startDate).slice(0,7)}</div></th>`).join('')}</tr></thead>
+    <tbody>${tests.map(t=>`<tr style="border-top:1px solid var(--line)"><td style="padding:6px" class="b">${h(t)}</td>${S6.map(e=>cell(e.results.find(r=>r.test===t))).join('')}</tr>`).join('')}</tbody></table></div>
+    <div class="small mut" style="margin-top:6px">${L(`أخضر: |SDI| ≤ ${S().eqaSdiLimit} • أصفر: حتى 3 • أحمر: أكثر من 3`,`Green ≤ ${S().eqaSdiLimit} • Yellow ≤ 3 • Red > 3`)}</div></div>` : '';
+  if (q.id) setTimeout(()=>{ openEqaResults(q.id); history.replaceState(null,'','#/eqa'); }, 50);
+  return pageHead('target', L('ضبط الجودة الخارجي EQA – RIQAS','External Quality Control – RIQAS'), addBtn('eqa', L('عينة EQA جديدة','New EQA sample'))) +
+    `<div class="grid g4" style="margin-bottom:12px">
+      <a class="tile t-b" href="#/eqa?st=open"><span class="tv">${cnt(e=>['open','due'].includes(eqaStatus(e)))}</span><span class="tl">${L('عينات مفتوحة للتحليل','Open samples')}</span></a>
+      <a class="tile t-y" href="#/eqa?st=due"><span class="tv">${cnt(e=>eqaStatus(e)==='due')}</span><span class="tl">${L(`قارب موعد التسليم (≤ ${S().eqaAlertDays} أيام)`,`Due within ${S().eqaAlertDays} days`)}</span></a>
+      <a class="tile t-r" href="#/eqa?st=overdue"><span class="tv">${cnt(e=>eqaStatus(e)==='overdue')}</span><span class="tl">${L('متأخرة','Overdue')}</span></a>
+      <a class="tile t-g" href="#/eqa?st=evaluated"><span class="tv">${(()=>{ const R=DB.eqa.flatMap(e=>e.results||[]).filter(r=>eqaGrade(r)!=='na'); return R.length? Math.round(R.filter(r=>eqaGrade(r)==='acc').length/R.length*100)+'%':'—'; })()}</span><span class="tl">${L('نسبة النتائج المقبولة','Acceptable results')}</span></a></div>
+    <div class="toolbar">${sel('an', anOptsAll(), L('كل الأجهزة','All analyzers'))}${sel('prog', [...new Set(DB.eqa.map(e=>e.program))].map(x=>[x,x]), L('كل البرامج','All programmes'))}${sel('st', optsMap(EQST), L('كل الحالات','All statuses'))}${Object.keys(q).length?`<a class="btn ghost" href="#/eqa">${ic('x')} ${L('مسح','Clear')}</a>`:''}</div>` + eqaTable(rows) + perf;
+};
+let EQA_EDIT = null;
+function openEqaResults(id){
+  const e = DB.eqa.find(x=>x.id===id); if (!e) return;
+  const editable = can('eqa','u');
+  let rows = JSON.parse(JSON.stringify(e.results||[]));
+  if (!rows.length) { // تعبئة التحاليل تلقائياً من رموز LIS للمحاليل واختبارات QC لهذا الجهاز
+    const codes = [...new Set([...DB.reagents.filter(r=>r.analyzerId===e.analyzerId && r.lisCode).map(r=>r.lisCode.toUpperCase()), ...DB.qcMaterials.filter(m=>m.analyzerId===e.analyzerId && !DB.reagents.some(r=>r.analyzerId===e.analyzerId && r.lisCode && (r.name.toLowerCase().includes(m.test.toLowerCase()) || r.lisCode.toLowerCase()===m.test.toLowerCase()))).map(m=>m.test)])];
+    rows = codes.map(c => ({test:c, unit:DB.qcMaterials.find(m=>m.analyzerId===e.analyzerId && m.test===c)?.unit||'', result:'', target:'', sd:'', tea:''}));
+    if (!rows.length) rows = [{test:'',unit:'',result:'',target:'',sd:'',tea:''}];
+  }
+  EQA_EDIT = {id, rows, editable};
+  const inp = (i,k,cls='') => editable ? `<input type="${['test','unit'].includes(k)?'text':'number'}" step="any" data-eqr="${i}" data-k="${k}" value="${h(rows[i][k]??'')}" class="ltr ${cls}" style="min-height:36px;padding:6px 8px">` : `<span class="ltr">${h(rows[i][k]??'')}</span>`;
+  const body = `<div class="kv" style="margin-bottom:10px"><div><span>${L('الجهاز','Analyzer')}</span><span>${h(anName(e.analyzerId))}</span></div><div><span>${L('فترة التحليل','Window')}</span><span class="ltr">${fmtD(e.startDate)} → ${fmtD(e.endDate)}</span></div><div><span>${L('الحالة','Status')}</span><span>${badge(EQST,eqaStatus(e))}</span></div><div><span>Lab ID</span><span>${h(e.labId||'—')}</span></div></div>
+    <div class="small mut" style="margin-bottom:8px">${L('أدخل نتيجتك لكل تحليل، وعند وصول تقرير RIQAS أدخل القيمة المستهدفة (Mean) و SD – أو TEa% – ليُحسب SDI و %Dev والتقييم تلقائياً.','Enter your result; when the RIQAS report arrives enter Target and SD (or TEa%).')}</div>
+    <div class="tbl-wrap" style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;min-width:760px;font-size:13px" id="eqaTbl"><thead><tr style="background:var(--g50)">${[L('التحليل','Test'),L('الوحدة','Unit'),L('نتيجتنا','Our result'),L('المستهدف (Mean)','Target'),'SD','TEa %','SDI','%Dev',L('التقييم','Grade'),''].map(x=>`<th style="padding:7px;text-align:start">${x}</th>`).join('')}</tr></thead>
+    <tbody>${rows.map((r,i)=>{ const c=eqaCalc(r); return `<tr style="border-top:1px solid var(--line)"><td style="padding:4px;min-width:90px">${inp(i,'test')}</td><td style="padding:4px;width:80px">${inp(i,'unit')}</td><td style="padding:4px">${inp(i,'result')}</td><td style="padding:4px">${inp(i,'target')}</td><td style="padding:4px">${inp(i,'sd')}</td><td style="padding:4px;width:70px">${inp(i,'tea')}</td>
+      <td class="ltr b" data-out="sdi${i}" style="padding:4px">${c.sdi!=null?c.sdi.toFixed(2):'—'}</td><td class="ltr" data-out="dev${i}" style="padding:4px">${c.dev!=null?c.dev.toFixed(1)+'%':'—'}</td><td data-out="gr${i}" style="padding:4px">${badge(EQRES,eqaGrade(r))}</td>
+      <td>${editable?`<button class="ibtn dan" data-act="eqr-del" data-i="${i}">${ic('trash')}</button>`:''}</td></tr>`; }).join('')}</tbody></table></div>
+    ${editable?`<button class="btn sm" style="margin-top:8px" data-act="eqr-add">${ic('plus')} ${L('إضافة تحليل','Add test')}</button>
+    <div class="fgrid" style="margin-top:14px">
+      <div><label class="fl">${L('تاريخ إرسال النتائج إلى RIQAS','Results submitted to RIQAS on')}</label><input type="date" id="eqaSub" value="${h(e.submittedDate||'')}"></div>
+      <div><label class="fl">${L('الإجراء التصحيحي (للنتائج غير المقبولة)','Corrective action (unacceptable results)')}</label><textarea id="eqaCA" rows="2">${h(e.corrective||'')}</textarea></div>
+      <label class="chk full"><input type="checkbox" id="eqaCADone" ${e.caDone?'checked':''}> <span class="small b">${L('تمت دراسة النتائج غير المقبولة وإغلاق الإجراء التصحيحي','Unacceptable results investigated & closed')}</span></label></div>`:`${e.corrective?`<p class="small"><b>${L('الإجراء التصحيحي','Corrective action')}:</b> ${h(e.corrective)}</p>`:''}`}
+    ${(e.attachments||[]).length?`<h3 style="margin-top:12px">${L('المرفقات','Attachments')}</h3><div class="att">${e.attachments.map(a=>thumb(a)).join('')}</div>`:''}`;
+  openModal(`EQA: ${h(recLabel('eqa',e))}`, body, (editable?`<button class="btn pri" data-act="eqr-save">${ic('check')} ${L('حفظ','Save')}</button>`:'') + `<button class="btn" data-act="eqa-print" data-id="${id}">${ic('printer')} PDF</button><button class="btn" data-act="close-modal">${L('إغلاق','Close')}</button>`, true);
+  $$('[data-eqr]').forEach(el => el.addEventListener('input', () => { const i=+el.dataset.eqr; EQA_EDIT.rows[i][el.dataset.k] = el.value; const r=EQA_EDIT.rows[i], c=eqaCalc(r);
+    $(`[data-out="sdi${i}"]`).textContent = c.sdi!=null?c.sdi.toFixed(2):'—'; $(`[data-out="dev${i}"]`).textContent = c.dev!=null?c.dev.toFixed(1)+'%':'—'; $(`[data-out="gr${i}"]`).innerHTML = badge(EQRES,eqaGrade(r)); }));
+}
+function saveEqaResults(){
+  const E = EQA_EDIT; if (!E) return; guard('eqa','u');
+  const e = DB.eqa.find(x=>x.id===E.id);
+  const results = E.rows.filter(r=>String(r.test||'').trim()).map(r=>({test:String(r.test).trim(), unit:r.unit||'', result:r.result, target:r.target, sd:r.sd, tea:r.tea}));
+  const sub = $('#eqaSub')?.value || '';
+  dbUpdate('eqa', E.id, {results, submittedDate:sub, submittedBy: sub ? (e.submittedBy || currentUser()?.fullName) : '', corrective:$('#eqaCA')?.value||'', caDone:!!$('#eqaCADone')?.checked}, 'eqa-results');
+  closeModal(); toast(L('تم حفظ نتائج EQA','EQA results saved'),'ok'); if (ROUTE.q.id) setQuery('id',''); else render();
+}
+async function printEqa(id){
+  const e = DB.eqa.find(x=>x.id===id); if (!e) return;
+  const R = e.results||[];
+  $('#print-area').innerHTML = `<div dir="${LANG==='ar'?'rtl':'ltr'}">${printHeader(L('تقرير ضبط الجودة الخارجي (EQA)','External Quality Assessment Report'), `${h(e.program)} • Cycle ${h(e.cycle)} • Sample ${h(e.sampleNo)}`)}
+    <table><tbody><tr><th>${L('الجهاز','Analyzer')}</th><td>${h(anName(e.analyzerId))}</td><th>${L('الجهة','Provider')}</th><td>${h(e.provider||'')}</td></tr>
+    <tr><th>${L('فترة التحليل','Analysis window')}</th><td>${fmtD(e.startDate)} → ${fmtD(e.endDate)}</td><th>${L('تاريخ الإرسال','Submitted')}</th><td>${fmtD(e.submittedDate)}</td></tr>
+    <tr><th>Lab ID</th><td>${h(e.labId||'')}</td><th>${L('الحالة','Status')}</th><td>${lab(EQST,eqaStatus(e))}</td></tr></tbody></table>
+    <table><thead><tr><th>${L('التحليل','Test')}</th><th>${L('الوحدة','Unit')}</th><th>${L('نتيجتنا','Result')}</th><th>${L('المستهدف','Target')}</th><th>SD</th><th>TEa%</th><th>SDI</th><th>%Dev</th><th>${L('التقييم','Grade')}</th></tr></thead>
+    <tbody>${R.map(r=>{ const c=eqaCalc(r); return `<tr><td>${h(r.test)}</td><td>${h(r.unit)}</td><td>${h(r.result)}</td><td>${h(r.target)}</td><td>${h(r.sd)}</td><td>${h(r.tea)}</td><td>${c.sdi!=null?c.sdi.toFixed(2):''}</td><td>${c.dev!=null?c.dev.toFixed(1)+'%':''}</td><td>${lab(EQRES,eqaGrade(r))}</td></tr>`; }).join('')||'<tr><td colspan="9">—</td></tr>'}</tbody></table>
+    <p><b>${L('الملخص','Summary')}:</b> ${['acc','warn','unacc','na'].map(k=>`${lab(EQRES,k)}: ${R.filter(r=>eqaGrade(r)===k).length}`).join(' • ')}</p>
+    ${e.corrective?`<p><b>${L('الإجراء التصحيحي','Corrective action')}:</b> ${h(e.corrective)} ${e.caDone?'('+L('مغلق','closed')+')':''}</p>`:''}
+    <div class="pr-sig"><div>${L('الفني','Technologist')}</div><div>${L('مشرف الجودة','QC Supervisor')}</div><div>${L('رئيس القسم','Head of Section')}</div></div></div>`;
+  audit('export','eqa',id,'EQA PDF'); persist();
+  await outputPrint('CLM_EQA_C'+(e.cycle||'')+'_S'+(e.sampleNo||''), true);
+}
+
+/* ---------------- Internal Policy Manual (السياسات الداخلية – PDF) ---------------- */
+function polReview(p){ if (p.status==='obsolete') return 'obsolete'; if (!p.reviewDate) return 'ok'; const d = diffDays(today(), p.reviewDate); if (d<0) return 'overdue'; if (d <= +S().policyReviewDays) return 'due'; return 'ok'; }
+const polAcked = (p, u=SESSION?.username) => (p.acks||[]).some(a => a.user===u && a.version===p.version);
+VIEWS.policies = () => {
+  const q = ROUTE.q; const s = (q.q||'').toLowerCase();
+  if (can('policies','c')) FAB_ACTION = () => openEntityForm('policies');
+  const activeUsers = DB.users.filter(u=>u.active!==false);
+  const rows = DB.policies.filter(p => (!q.cat||p.category===q.cat) && (q.st ? p.status===q.st : (q.all==='1' || p.status!=='obsolete')) && (!q.mine || (p.status==='active' && !polAcked(p))) &&
+    (!s || [p.code,p.title,p.owner,p.notes,p.version].join(' ').toLowerCase().includes(s))).sort((a,b)=>String(a.code).localeCompare(String(b.code)));
+  const sel = (k, opts, all) => `<select data-filter="${k}"><option value="">${all}</option>${opts.map(o=>`<option value="${h(o[0])}" ${q[k]===o[0]?'selected':''}>${h(o[1])}</option>`).join('')}</select>`;
+  const act = DB.policies.filter(p=>p.status==='active');
+  return pageHead('filecheck', L('دليل السياسات والإجراءات الداخلية','Internal Policy Manual'), addBtn('policies', L('إضافة سياسة (PDF)','Add policy (PDF)'))) +
+    `<div class="grid g4" style="margin-bottom:12px">
+      <a class="tile t-g" href="#/policies?st=active"><span class="tv">${act.length}</span><span class="tl">${L('وثائق سارية','Active documents')}</span></a>
+      <a class="tile t-y" href="#/policies"><span class="tv">${act.filter(p=>polReview(p)==='due').length}</span><span class="tl">${L(`تستحق المراجعة (≤ ${S().policyReviewDays} يوم)`,`Review due`)}</span></a>
+      <a class="tile t-r" href="#/policies"><span class="tv">${act.filter(p=>polReview(p)==='overdue').length}</span><span class="tl">${L('تجاوزت موعد المراجعة','Review overdue')}</span></a>
+      <a class="tile t-b" href="#/policies?mine=1"><span class="tv">${act.filter(p=>!polAcked(p)).length}</span><span class="tl">${L('لم أؤكد الاطلاع عليها','Not yet acknowledged by me')}</span></a></div>
+    <div class="toolbar"><div class="search">${ic('search')}<input type="search" data-filter="q" value="${h(q.q||'')}" placeholder="${L('بحث بالعنوان أو الرمز...','Search title or code...')}"></div>${sel('cat', optsMap(POLCAT), L('كل التصنيفات','All categories'))}${sel('st', optsMap(POLST), L('السارية وقيد المراجعة','Active & under review'))}${Object.keys(q).length?`<a class="btn ghost" href="#/policies">${ic('x')} ${L('مسح','Clear')}</a>`:''}</div>` +
+    table([
+      {l:L('الوثيقة','Document'), cls:'main', f:p=>`<div>${h(p.title)}<div class="small mut"><span class="ltr">${h(p.code||'')}</span> • ${lab(POLCAT,p.category)} • v${h(p.version)}</div></div>`},
+      {l:L('السريان','Effective'), f:p=>fmtD(p.effectiveDate)},
+      {l:L('المراجعة القادمة','Next review'), f:p=>`<span class="nowrap">${fmtD(p.reviewDate)}</span><div>${badge(POLREV,polReview(p))}</div>`},
+      {l:L('الحالة','Status'), f:p=>badge(POLST,p.status)},
+      {l:L('الاطلاع','Acknowledged'), f:p=>`<span class="b">${activeUsers.filter(u=>polAcked(p,u.username)).length}/${activeUsers.length}</span> ${p.status==='active'?(polAcked(p)?`<span class="badge b-g">${L('اطلعت','Read')}</span>`:`<button class="btn sm pri" data-act="pol-ack" data-id="${p.id}">${ic('check')} ${L('قرأت واطلعت','I have read')}</button>`):''}`},
+      {l:'', cls:'acts-td', f:p=>`<div class="acts">${(p.file||[])[0]?`<button class="btn sm" data-act="open-file" data-id="${p.file[0].id}">${ic('report')} ${L('فتح PDF','Open PDF')}</button>`:''}<button class="ibtn" title="${L('التفاصيل','Details')}" data-act="pol-view" data-id="${p.id}">${ic('eye')}</button>${can('policies','c')&&p.status!=='obsolete'?`<button class="ibtn" title="${L('إصدار جديد','New version')}" data-act="pol-newver" data-id="${p.id}">${ic('upload')}</button>`:''}${can('policies','u')?`<button class="ibtn" data-act="edit" data-ent="policies" data-id="${p.id}">${ic('edit')}</button>`:''}${can('policies','d')?`<button class="ibtn dan" data-act="del" data-ent="policies" data-id="${p.id}">${ic('trash')}</button>`:''}</div>`}], rows) +
+    `<div class="small mut" style="margin-top:8px">${L('الوثائق الملغاة لا تظهر افتراضياً –','Obsolete documents are hidden –')} <a href="#/policies?all=1">${L('عرض الكل','show all')}</a></div>`;
+};
+/* تأكيد الاطلاع: متاح لكل مستخدم على حسابه فقط ويُسجل في سجل التدقيق */
+function ackPolicy(id){
+  const p = DB.policies.find(x=>x.id===id); if (!p || !SESSION) return;
+  if (polAcked(p)) return;
+  p.acks = [...(p.acks||[]).filter(a=>a.user!==SESSION.username), {user:SESSION.username, name:currentUser()?.fullName||'', version:p.version, ts:new Date().toISOString()}];
+  audit('policy-ack','policies',id,recLabel('policies',p)); persist(); toast(L('تم تسجيل اطلاعك على الوثيقة','Acknowledgment recorded'),'ok'); render();
+}
+function viewPolicy(id){
+  const p = DB.policies.find(x=>x.id===id); if (!p) return;
+  const users = DB.users.filter(u=>u.active!==false);
+  const body = `<div class="acts" style="margin-bottom:10px">${badge(POLST,p.status)} ${badge(POLREV,polReview(p))}</div>
+    <div class="kv">${SCHEMA.policies.fields.filter(f=>!['file','notes'].includes(f.key)).map(f=>`<div><span>${h(fLabel(f))}</span><span>${f.key==='category'?lab(POLCAT,p.category):f.key==='status'?lab(POLST,p.status):h(p[f.key]||'—')}</span></div>`).join('')}</div>
+    ${p.notes?`<p class="small" style="margin-top:10px"><b>${L('ملخص','Summary')}:</b> ${h(p.notes)}</p>`:''}
+    <h3 style="margin-top:14px">${L('ملف السياسة','Policy file')}</h3><div class="att">${(p.file||[]).map(a=>thumb(a)).join('')||'—'}</div>
+    <h3 style="margin-top:14px">${L('سجل الاطلاع على الإصدار الحالي','Acknowledgments (current version)')} v${h(p.version)}</h3>
+    ${miniTable([{l:L('الموظف','Employee'), cls:'main', f:u=>h(u.fullName)}, {l:L('الحالة','Status'), f:u=>{ const a=(p.acks||[]).find(x=>x.user===u.username && x.version===p.version); return a?`<span class="badge b-g">${L('اطلع','Read')}</span> <span class="small mut">${fmtDT(a.ts.slice(0,16))}</span>`:`<span class="badge b-y">${L('لم يطلع','Not yet')}</span>`; }}], users)}`;
+  openModal(`${h(p.code||'')} ${h(p.title)}`, body, `${(p.file||[])[0]?`<button class="btn pri" data-act="open-file" data-id="${p.file[0].id}">${ic('report')} ${L('فتح PDF','Open PDF')}</button>`:''}${p.status==='active'&&!polAcked(p)?`<button class="btn" data-act="pol-ack" data-id="${p.id}">${ic('check')} ${L('قرأت واطلعت','I have read')}</button>`:''}<button class="btn" data-act="close-modal">${L('إغلاق','Close')}</button>`, true);
+}
+/* إصدار جديد: يُنشئ وثيقة بإصدار أعلى وملف PDF جديد ويحوّل القديمة إلى "ملغاة" */
+function newPolicyVersion(id){
+  const old = DB.policies.find(x=>x.id===id); guard('policies','c');
+  const nv = (()=>{ const m = String(old.version||'1.0').match(/^(\d+)(?:\.(\d+))?/); return m ? `${(+m[1])+1}.0` : String(old.version)+'.1'; })();
+  openForm({title:`${L('إصدار جديد','New version')}: ${h(old.title)}`, fields:SCHEMA.policies.fields,
+    values:{...old, id:undefined, version:nv, effectiveDate:today(), reviewDate:addDays(today(),365), status:'active', file:[], acks:[]},
+    onSave: v => { const rec = dbCreate('policies', {...v, acks:[], previousId:old.id}); dbUpdate('policies', old.id, {status:'obsolete', supersededBy:rec.id}, 'policy-superseded'); toast(L(`تم إصدار النسخة ${v.version} وإلغاء النسخة السابقة`,`Version ${v.version} issued`),'ok'); }});
+}
+
 /* ---------------- Suppliers ---------------- */
 VIEWS.suppliers = () => {
   const s = (ROUTE.q.q||'').toLowerCase();
@@ -1730,7 +1962,7 @@ VIEWS.users = () => {
 VIEWS.audit = () => {
   if (SESSION.role!=='admin') return `<div class="card empty">${L('غير مصرح','Not authorized')}</div>`;
   const q = ROUTE.q; const s=(q.q||'').toLowerCase();
-  const ENT_L = {reagents:L('المحاليل','Reagents'), orders:L('الطلبات','Orders'), analyzers:L('الأجهزة','Analyzers'), maintenance:L('الصيانة','Maintenance'), faults:L('الأعطال','Faults'), qcMaterials:L('مواد QC','QC materials'), qcRuns:L('نتائج QC','QC results'), calibrations:L('المعايرة','Calibration'), validations:L('التحقق','Validation'), suppliers:L('الموردون','Suppliers'), users:L('المستخدمون','Users'), settings:L('الإعدادات','Settings'), session:L('الدخول','Session'), system:L('النظام','System')};
+  const ENT_L = {reagents:L('المحاليل','Reagents'), orders:L('الطلبات','Orders'), analyzers:L('الأجهزة','Analyzers'), maintenance:L('الصيانة','Maintenance'), faults:L('الأعطال','Faults'), qcMaterials:L('مواد QC','QC materials'), qcRuns:L('نتائج QC','QC results'), calibrations:L('المعايرة','Calibration'), validations:L('التحقق','Validation'), eqa:'EQA', policies:L('السياسات','Policies'), suppliers:L('الموردون','Suppliers'), users:L('المستخدمون','Users'), settings:L('الإعدادات','Settings'), session:L('الدخول','Session'), system:L('النظام','System')};
   const rows = [...DB.audit].reverse().filter(a => (!q.ent||a.ent===q.ent) && (!q.user||a.user===q.user) && (!s || JSON.stringify(a).toLowerCase().includes(s))).slice(0,500);
   const actC = a => a.startsWith('delete')?'r':a.startsWith('create')?'g':a.startsWith('login')||a.startsWith('logout')?'gray':'b';
   return pageHead('shield', L('سجل التدقيق Audit Trail','Audit Trail'), `<button class="btn" data-act="quick-report" data-v="audit">${ic('download')} ${L('تصدير','Export')}</button>`) +
@@ -1755,6 +1987,9 @@ VIEWS.settings = () => {
       <div><label class="fl">${L('المخزون الحرج (% من الحد الأدنى)','Critical stock (% of minimum)')}</label><input type="number" name="criticalPct" value="${s.criticalPct}" min="1" max="100"></div>
       <div><label class="fl">${L('التنبيه قبل الصيانة (يوم)','Maintenance alert (days)')}</label><input type="number" name="maintAlertDays" value="${s.maintAlertDays}" min="0"></div>
       <div><label class="fl">${L('التنبيه قبل المعايرة (يوم)','Calibration alert (days)')}</label><input type="number" name="calAlertDays" value="${s.calAlertDays}" min="0"></div>
+      <div><label class="fl">${L('التنبيه قبل موعد تسليم EQA (يوم)','EQA deadline alert (days)')}</label><input type="number" name="eqaAlertDays" value="${s.eqaAlertDays}" min="0"></div>
+      <div><label class="fl">${L('حد قبول EQA (|SDI| ≤)','EQA acceptable |SDI| ≤')}</label><input type="number" name="eqaSdiLimit" value="${s.eqaSdiLimit}" min="1" max="3" step="0.5"></div>
+      <div><label class="fl">${L('التنبيه قبل مراجعة السياسات (يوم)','Policy review alert (days)')}</label><input type="number" name="policyReviewDays" value="${s.policyReviewDays}" min="0"></div>
       <div class="full"><label class="fl">${L('قواعد Westgard المفعلة','Westgard rules')}</label><div class="acts" style="gap:12px">${Object.keys(WG_RULES).map(k=>`<label class="chk"><input type="checkbox" name="wg_${k}" ${s.wg[k]?'checked':''}> <span class="ltr small b">${WG_RULES[k]}</span></label>`).join('')}</div></div>
       <div class="full"><button type="button" class="btn pri" data-act="save-settings">${ic('check')} ${L('حفظ الإعدادات','Save settings')}</button></div></form></div>
     <div class="card"><h3>${ic('factory')} ${L('شعارات الشركات المصنعة','Manufacturer logos')}</h3><p class="small mut">${L('ارفع ملفات الشعارات الرسمية المعتمدة لديكم (PNG/SVG). الشعارات علامات تجارية مملوكة لأصحابها وتُستخدم للتعريف فقط وفق سياسة الاستخدام.','Upload official logos you are authorized to use. Logos are trademarks of their owners.')}</p>
@@ -1788,6 +2023,8 @@ VIEWS.help = () => pageHead('book', L('دليل الاستخدام','User Guide'
   <h3>${ic('analyzer')} إضافة جهاز أو شركة جديدة</h3><ul><li><b>الأجهزة → إضافة جهاز جديد</b>: اختر الشركة والموديل ونوع الجهاز وبيانات LIS. عند اختيار "إنشاء جدول صيانة افتراضي" تُنشأ تلقائياً مهام يومية وأسبوعية وشهرية و PPM.</li><li>لجهاز من شركة غير موجودة: <b>إضافة شركة مصنعة</b> (مدير النظام) ثم أضف الجهاز. تظهر الشركة الجديدة في القائمة الجانبية.</li></ul>
   <h3>${ic('wrench')} صيانة PPM</h3><p>اختر الدورية <b>PPM – صيانة وقائية مخططة</b> وحدد مدتها بالأيام حسب عقد الصيانة (الافتراضي 182 يوماً = 6 أشهر) ورقم العقد والجهة المنفذة. عند تسجيل التنفيذ يُحسب موعد PPM التالي تلقائياً.</p>
   <h3>${ic('activity')} الربط مع نظام LIS</h3><ul><li>التطبيق <b>غير متصل مباشرة</b> بنظام LIS للمستشفى.</li><li>اكتب لكل محلول <b>رمز الاختبار في LIS</b> (مثل GLU، CREA، A1C).</li><li>صدّر من LIS تقرير عدد الاختبارات المنفذة (Workload) بصيغة Excel/CSV، ثم من <b>المخزون → خصم الاستهلاك من LIS</b> ارفع الملف وراجع المعاينة ثم طبّق الخصم. يُخصم من كل مكوّن مرتبط بالرمز ومن التشغيلة الأقرب انتهاءً، ويحذّرك التطبيق إذا رفعت نفس الملف مرتين.</li></ul>
+  <h3>${ic('target')} ضبط الجودة الخارجي EQA (RIQAS)</h3><ul><li><b>عينة EQA جديدة</b>: البرنامج، رقم الدورة والعينة، الجهاز (أو <b>جميع الأجهزة</b> لإنشاء سجل لكل جهاز)، تاريخ بدء التحليل وآخر موعد للإرسال.</li><li>الحالة تتغير تلقائياً: لم تبدأ ← مفتوحة ← قارب موعد التسليم ← متأخرة، أو أُرسلت ← تم التقييم.</li><li>زر <b>النتائج</b>: تُعبأ التحاليل تلقائياً من رموز LIS للمحاليل واختبارات QC للجهاز. أدخل نتيجتك، وعند وصول تقرير RIQAS أدخل المستهدف و SD (أو TEa%) ليُحسب SDI و %Dev والتقييم. أرفق تقرير RIQAS بصيغة PDF.</li></ul>
+  <h3>${ic('filecheck')} السياسات الداخلية (Policy Manual)</h3><ul><li>يضيف مدير النظام كل سياسة أو إجراء كملف <b>PDF</b> مع الرمز والإصدار وتاريخ السريان وتاريخ المراجعة.</li><li>يضغط كل موظف <b>"قرأت واطلعت"</b> بعد قراءة الملف، ويظهر للمدير من اطلع ومن لم يطلع.</li><li>زر <b>إصدار جديد</b>: يرفع ملف PDF جديد ويُلغي النسخة السابقة تلقائياً، ويُطلب من الجميع الاطلاع مجدداً.</li></ul>
   <h3>${ic('report')} التقارير</h3><p>اختر نوع التقرير والفترة والشركة والجهاز، ثم: تصدير Excel أو طباعة / حفظ PDF (من نافذة الطباعة اختر "حفظ كـ PDF").</p>
   <h3>${ic('shield')} الأمان والبيانات</h3><ul><li>الصلاحيات تُفحص داخل طبقة البيانات عند كل عملية حفظ أو حذف وليس فقط بإخفاء الأزرار.</li><li>كل إضافة/تعديل/حذف تُسجل في سجل التدقيق مع اسم المستخدم والوقت والتغييرات.</li><li>الحذف ينقل السجل إلى سلة المحذوفات ويمكن للمدير استعادته.</li><li>البيانات محفوظة على هذا الجهاز/المتصفح. للمشاركة بين عدة أجهزة ومستخدمين يلزم ربط التطبيق بخادم مركزي (مثل Supabase) – انظر صفحة "حول التطبيق".</li><li>صدّر نسخة احتياطية كاملة بشكل دوري من الإعدادات.</li></ul>
   <h3>${ic('edit')} تعديل التطبيق يدوياً</h3><p>افتح الملف في محرر نصوص. أهم الأجزاء معلّمة بعناوين: <span class="ltr">[1] CONFIG</span> للشركات والحالات، <span class="ltr">[5] SCHEMA</span> لإضافة أو حذف حقول أي نموذج، <span class="ltr">[10] DEMO</span> للبيانات التجريبية.</p></div>`;
@@ -1949,6 +2186,8 @@ const REPORTS = {
   qc:{ar:'تقرير ضبط الجودة', en:'Quality control', perm:'qcRuns'},
   cal:{ar:'تقرير المعايرة', en:'Calibration', perm:'calibrations'},
   val:{ar:'تقرير التحقق Validation', en:'Validation', perm:'validations'},
+  eqa:{ar:'تقرير ضبط الجودة الخارجي EQA', en:'External QC (EQA)', perm:'eqa'},
+  policies:{ar:'سجل السياسات والاطلاع عليها', en:'Policies & acknowledgments', perm:'policies'},
   perf:{ar:'تقرير أداء الأجهزة', en:'Analyzer performance', perm:'analyzers'},
   suppliers:{ar:'دليل الموردين', en:'Suppliers', perm:'suppliers'},
   audit:{ar:'سجل التدقيق', en:'Audit trail', perm:'__admin'},
@@ -1999,6 +2238,14 @@ function buildReport(type, f){
         let qr=0, qj=0; DB.qcMaterials.filter(m=>m.analyzerId===a.id).forEach(m=>{const e=qcEval(m.id); e.runs.filter(r=>inRange(r.datetime,from,to)).forEach(r=>{qr++; if(e.res[r.id].status==='reject') qj++;});});
         return {analyzer:anName(a.id), status:lab(ANST,a.status), faults:fs.length, dt:+dt.toFixed(1), uptime:+Math.max(0,100-dt/hrs*100).toFixed(2), maintDone:DB.maintenance.filter(m=>m.analyzerId===a.id).reduce((s,m)=>s+(m.history||[]).filter(x=>inRange(x.date,from,to)).length,0), maintOver:DB.maintenance.filter(m=>m.analyzerId===a.id&&maintStatus(m)==='overdue').length, qcRuns:qr, qcRej:qr?+(qj/qr*100).toFixed(1):0, calDue:DB.calibrations.filter(c=>c.analyzerId===a.id&&calStatus(c)!=='valid').length, reag:DB.reagents.filter(r=>r.analyzerId===a.id&&stockStatus(r)!=='available').length}; });
       summary=[[L('الفترة','Period'), `${from} → ${to}`]]; break; }
+    case 'eqa': cols=[C('program',L('البرنامج','Programme')),C('cs','Cycle/Sample'),C('analyzer',L('الجهاز','Analyzer')),C('win',L('فترة التحليل','Window')),C('st',L('الحالة','Status')),C('test',L('التحليل','Test')),C('result',L('النتيجة','Result')),C('target',L('المستهدف','Target')),C('sd','SD'),C('sdi','SDI'),C('dev','%Dev'),C('grade',L('التقييم','Grade'))];
+      for (const e of DB.eqa.filter(e=>anOk(e.analyzerId) && inRange(e.startDate,f.from,f.to))) { const base={program:e.program, cs:`C${e.cycle}-S${e.sampleNo}`, analyzer:anName(e.analyzerId), win:`${e.startDate} → ${e.endDate}`, st:lab(EQST,eqaStatus(e))};
+        if (!(e.results||[]).length) rows.push({...base, test:'—'});
+        (e.results||[]).forEach(r=>{ const c=eqaCalc(r); const g=eqaGrade(r); rows.push({...base, test:r.test, result:r.result, target:r.target, sd:r.sd, sdi:c.sdi!=null?+c.sdi.toFixed(2):'', dev:c.dev!=null?+c.dev.toFixed(1):'', grade:lab(EQRES,g), _sev:EQRES[g][2]}); }); }
+      summary=[[L('عدد العينات','Samples'), DB.eqa.filter(e=>anOk(e.analyzerId)&&inRange(e.startDate,f.from,f.to)).length], ...['acc','warn','unacc'].map(k=>[lab(EQRES,k), rows.filter(r=>r.grade===lab(EQRES,k)).length])]; break;
+    case 'policies': { const us = DB.users.filter(u=>u.active!==false);
+      cols=[C('code',L('الرمز','Code')),C('title',L('العنوان','Title')),C('cat',L('التصنيف','Category')),C('version',L('الإصدار','Version')),C('effectiveDate',L('السريان','Effective')),C('reviewDate',L('المراجعة','Review')),C('rv',L('حالة المراجعة','Review status')),C('st',L('الحالة','Status')),C('ack',L('الاطلاع','Acknowledged')),C('pending',L('لم يطلع','Pending'))];
+      rows=DB.policies.map(p=>({...p, cat:lab(POLCAT,p.category), rv:lab(POLREV,polReview(p)), st:lab(POLST,p.status), ack:`${us.filter(u=>polAcked(p,u.username)).length}/${us.length}`, pending:us.filter(u=>!polAcked(p,u.username)).map(u=>u.fullName).join('، ')})); break; }
     case 'suppliers': cols=['company','supplier','rep','phone','email','address','products','nupco','support','notes'].map(k=>C(k, fLabel(SCHEMA.suppliers.fields.find(x=>x.key===k)))); rows=DB.suppliers.map(s=>({...s})); break;
     case 'audit': cols=[C('ts',L('الوقت','Time')),C('user',L('المستخدم','User')),C('action',L('العملية','Action')),C('ent',L('القسم','Module')),C('summary',L('السجل','Record')),C('chg',L('التغييرات','Changes'))];
       rows=[...DB.audit].reverse().filter(a=>inRange(a.ts,f.from,f.to)).map(a=>({...a, ts:a.ts.replace('T',' ').slice(0,19), user:`${a.userName} (${a.user})`, chg:a.changes?Object.entries(a.changes).map(([k,v])=>`${k}: ${v[0]} → ${v[1]}`).join(' | '):''})); break;
@@ -2206,6 +2453,17 @@ async function importBackup(file){
 /* =====================================================================
    [10] DEMO DATA – بيانات تجريبية للأجهزة الخمسة (وهمية)
    ===================================================================== */
+/* ملف PDF تجريبي صغير (للبيانات التجريبية فقط) */
+function demoPdf(title, ver){
+  const esc = t => String(t).replace(/[\\()]/g, m => '\\'+m);
+  const content = `BT /F1 16 Tf 60 780 Td (${esc(title)}) Tj ET\nBT /F1 11 Tf 60 750 Td (Version ${esc(ver)} - Al-Bukayriyah General Hospital - Chemistry Department) Tj ET\nBT /F1 11 Tf 60 720 Td (DEMO DOCUMENT - replace with the approved policy PDF.) Tj ET`;
+  const objs = ['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R] /Count 1 >>','<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];
+  let pdf = '%PDF-1.4\n'; const off = [];
+  objs.forEach((o,i) => { off.push(pdf.length); pdf += `${i+1} 0 obj\n${o}\nendobj\n`; });
+  const x = pdf.length; pdf += `xref\n0 ${objs.length+1}\n0000000000 65535 f \n` + off.map(n=>String(n).padStart(10,'0')+' 00000 n \n').join('') + `trailer\n<< /Size ${objs.length+1} /Root 1 0 R >>\nstartxref\n${x}\n%%EOF`;
+  return 'data:application/pdf;base64,' + btoa(pdf);
+}
 function mulberry32(a){ return function(){ a|=0; a=a+0x6D2B79F5|0; let t=Math.imul(a^a>>>15,1|a); t=t+Math.imul(t^t>>>7,61|t)^t; return ((t^t>>>14)>>>0)/4294967296; }; }
 async function seedDemo(keepUsers){
   const T = today(), d = n => addDays(T, n);
@@ -2317,6 +2575,31 @@ async function seedDemo(keepUsers){
     ['a5','HbA1c','HbA1c Calibrator Set','Tosoh','HCAL-24',d(-27),d(3),'pass'],
   ];
   db.calibrations = CL.map((c,i)=>({id:'c'+(i+1), analyzerId:c[0], test:c[1], calibrator:c[2], manufacturer:c[3], lot:c[4], expiry:d(180), calDate:c[5], nextDate:c[6], result:c[7], user:'فهد محمد الجبالي', notes:c[7]==='fail'?'إعادة المعايرة بعد إصلاح الفوتومتر':'', attachments:[], ...by}));
+  // EQA – RIQAS (بيانات تجريبية)
+  const mk = (an, prog, cyc, smp, st, en, sub, res) => ({id:'e'+an+cyc+smp, analyzerId:an, program:prog, provider:'RIQAS (Randox)', cycle:String(cyc), sampleNo:String(smp), labId:'DEMO-LAB-001', received:st, startDate:st, endDate:en, submittedDate:sub||'', submittedBy:sub?'فهد محمد الجبالي':'', results:res||[], attachments:[], notes:'', corrective:'', caDone:false, ...by});
+  const chem = 'RIQAS Monthly Clinical Chemistry', a1c = 'RIQAS Glycated Haemoglobin (HbA1c)';
+  const R1 = [{test:'GLU',unit:'mmol/L',result:'6.12',target:'6.05',sd:'0.15',tea:''},{test:'CREA',unit:'µmol/L',result:'118',target:'112',sd:'4.1',tea:''},{test:'ALB',unit:'g/L',result:'38.5',target:'38.9',sd:'1.2',tea:''},{test:'ALT',unit:'U/L',result:'61',target:'58',sd:'2.6',tea:''},{test:'CRP',unit:'mg/L',result:'24.6',target:'22.1',sd:'0.7',tea:''}];
+  const R2 = [{test:'UREA',unit:'mmol/L',result:'9.8',target:'9.7',sd:'0.3',tea:''},{test:'CHOL',unit:'mmol/L',result:'5.42',target:'5.31',sd:'0.13',tea:''},{test:'TG',unit:'mmol/L',result:'1.88',target:'1.95',sd:'0.07',tea:''},{test:'HDL',unit:'mmol/L',result:'1.21',target:'1.18',sd:'0.05',tea:''}];
+  db.eqa = [
+    mk('a1',chem,23,9,d(-62),d(-50),d(-52),R1.map(r=>({...r, result:String((+r.target+(+r.sd)*0.6).toFixed(2))}))),
+    mk('a1',chem,23,10,d(-33),d(-20),d(-22),R1),
+    mk('a1',chem,23,11,d(-4),d(2)),
+    mk('a2',chem,23,10,d(-33),d(-20),d(-21),R2),
+    mk('a2',chem,23,11,d(-4),d(2)),
+    mk('a3',chem,23,11,d(-18),d(-5)),
+    mk('a5',a1c,18,3,d(-30),d(-16),d(-17),[{test:'A1C',unit:'%',result:'7.4',target:'7.3',sd:'0.12',tea:''}]),
+    mk('a5',a1c,18,4,d(3),d(17)),
+  ];
+  // السياسات الداخلية (بيانات تجريبية – ملفات PDF تجريبية)
+  const pol = async (code, title, cat, ver, eff, rev, acks) => { const f = {id:'f_demo_'+code, name:code+'.pdf', type:'application/pdf', size:1200};
+    await IDB.put('files', f.id, demoPdf(code+' - '+title.replace(/[^\x20-\x7E]/g,'').trim(), ver));
+    return {id:'p_'+code, code, title, category:cat, version:ver, effectiveDate:eff, reviewDate:rev, owner:'فهد محمد الجبالي', approvedBy:'رئيس قسم الكيمياء', status:'active', file:[f], notes:'', acks:acks.map(u=>({user:u, name:'', version:ver, ts:new Date().toISOString()})), ...by}; };
+  db.policies = [
+    await pol('CHEM-POL-001','Reagent Storage & Stock Management – سياسة تخزين المحاليل وإدارة المخزون','policy','2.0',d(-200),d(165),['admin','inventory']),
+    await pol('CHEM-POL-002','Internal Quality Control – سياسة ضبط الجودة الداخلي','policy','1.0',d(-340),d(20),['admin']),
+    await pol('CHEM-SOP-010','Daily Maintenance – Roche cobas – إجراء الصيانة اليومية','sop','1.1',d(-400),d(-10),['admin','viewer']),
+    await pol('CHEM-POL-003','External Quality Assessment (RIQAS) – سياسة ضبط الجودة الخارجي','policy','1.0',d(-90),d(275),[]),
+  ];
   db.validations = [
     {id:'v1', analyzerId:'a2', vtype:'precision', title:'تحقق الدقة بعد الصيانة السنوية – Glucose', date:d(-15), lot:'QC24A1', notes:'20 تكرار لكل مستوى', images:[], ocrText:'', rows:[{param:'Glucose L1 Mean',value:'5.21',unit:'mmol/L'},{param:'Glucose L1 CV',value:'1.4',unit:'%'},{param:'Glucose L2 Mean',value:'13.75',unit:'mmol/L'},{param:'Glucose L2 CV',value:'1.2',unit:'%'}], dates:[], status:'approved', preparedBy:'فهد محمد الجبالي', approvedBy:'فهد محمد الجبالي', approvedAt:new Date(Date.now()-12*864e5).toISOString(), reviewNote:'مطابق لمعايير القبول', reviewConfirmed:true, ...by},
     {id:'v2', analyzerId:'a5', vtype:'comparison', title:'مقارنة نتائج HbA1c بعد تغيير العمود', date:d(-2), lot:'HC1-2405', notes:'', images:[], ocrText:'', rows:[{param:'HbA1c L1',value:'5.58',unit:'%'},{param:'HbA1c L2',value:'9.94',unit:'%'}], dates:[], status:'pending', preparedBy:'فهد محمد الجبالي', reviewConfirmed:true, ...by},
@@ -2409,6 +2692,14 @@ document.addEventListener('click', async e => {
       case 'rep-xlsx': await exportXLSX(UI.rep); break;
       case 'rep-csv': exportCSV(UI.rep); break;
       case 'lj-print': await printLJ([id]); break;
+      case 'eqa-results': openEqaResults(id); break;
+      case 'eqa-print': closeModal(); await printEqa(id); break;
+      case 'eqr-add': EQA_EDIT.rows.push({test:'',unit:'',result:'',target:'',sd:'',tea:''}); { const E=EQA_EDIT; const e=DB.eqa.find(x=>x.id===E.id); const keep={sub:$('#eqaSub')?.value, ca:$('#eqaCA')?.value}; const saved=e.results; e.results=E.rows; openEqaResults(E.id); e.results=saved; if($('#eqaSub')) $('#eqaSub').value=keep.sub||''; if($('#eqaCA')) $('#eqaCA').value=keep.ca||''; } break;
+      case 'eqr-del': { const E=EQA_EDIT; E.rows.splice(+t.dataset.i,1); const e=DB.eqa.find(x=>x.id===E.id); const keep={sub:$('#eqaSub')?.value, ca:$('#eqaCA')?.value}; const saved=e.results; e.results=E.rows.length?E.rows:[{test:'',unit:'',result:'',target:'',sd:'',tea:''}]; openEqaResults(E.id); e.results=saved; if($('#eqaSub')) $('#eqaSub').value=keep.sub||''; if($('#eqaCA')) $('#eqaCA').value=keep.ca||''; break; }
+      case 'eqr-save': saveEqaResults(); break;
+      case 'pol-ack': ackPolicy(id); if (!$('#modal').classList.contains('hidden')) viewPolicy(id); break;
+      case 'pol-view': viewPolicy(id); break;
+      case 'pol-newver': newPolicyVersion(id); break;
       case 'lj-print-all': { const m = DB.qcMaterials.find(x=>x.id===id); const ids = DB.qcMaterials.filter(x=>x.analyzerId===m.analyzerId && x.test===m.test).sort((a,b)=>String(a.level).localeCompare(String(b.level))).map(x=>x.id); await printLJ(ids); break; }
       case 'lj-png': await exportLJPng(id); break;
       case 'lj-xlsx': await exportLJXlsx(id); break;
@@ -2418,7 +2709,7 @@ document.addEventListener('click', async e => {
         openModal(L('استيراد المحاليل من Excel','Import reagents from Excel'), `<p class="small">${L('استخدم القالب الجاهز. الأعمدة المطلوبة: اسم المحلول، الشركة، تاريخ الصلاحية. يمكن كتابة الشركة (Roche/Beckman/Sebia/Tosoh) والجهاز بالموديل (مثل PURE C303).','Use the template. Required: name, manufacturer, expiry.')}</p><div class="acts"><button class="btn" data-act="xlsx-template">${ic('download')} ${L('تنزيل القالب','Download template')}</button><label class="btn pri">${ic('upload')} ${L('اختيار ملف','Choose file')}<input type="file" accept=".xlsx,.xls,.csv" hidden id="impFile"></label></div>`);
         $('#impFile').onchange = async ev => { const f = ev.target.files[0]; closeModal(); if (f) await importReagents(f); }; break; }
       case 'save-settings': { guard('settings','u'); const fm = $('#setForm'); const s = DB.settings; const old = JSON.stringify(s);
-        ['expiryWarnDays','criticalPct','maintAlertDays','calAlertDays'].forEach(k => { const v = +fm.elements[k].value; if (!isNaN(v) && v>=0) s[k]=v; });
+        ['expiryWarnDays','criticalPct','maintAlertDays','calAlertDays','eqaAlertDays','eqaSdiLimit','policyReviewDays'].forEach(k => { const v = +fm.elements[k].value; if (!isNaN(v) && v>=0) s[k]=v; });
         Object.keys(WG_RULES).forEach(k => s.wg[k] = fm.elements['wg_'+k].checked);
         audit('update','settings','settings',L('تعديل الإعدادات','Settings updated'), {settings:[old.slice(0,80), JSON.stringify(s).slice(0,80)]}); persist(); toast(L('تم حفظ الإعدادات','Saved'),'ok'); render(); break; }
       case 'add-mfr': guard('settings','u'); openForm({title:L('إضافة شركة مصنعة','Add manufacturer'), fields:[
